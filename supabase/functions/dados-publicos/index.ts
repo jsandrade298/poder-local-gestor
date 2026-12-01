@@ -435,6 +435,24 @@ async function emendasDoDeputado(admin: SupabaseClient, nome: string, m: Municip
   };
 }
 
+// ── Transferegov (emendas Pix): teste de acesso ─────────────────────
+// Desta sessão de desenvolvimento o firewall (Cloudflare) do Transferegov
+// bloqueou. Aqui a função faz UMA consulta comum (sem disfarce) a cada 6 h e
+// guarda o resultado em dados_publicos_cache ("teste:transferegov"), para
+// sabermos se dá para usar a partir do Supabase.
+async function testarTransferegov(admin: SupabaseClient) {
+  const c = await lerCache(admin, "teste:transferegov");
+  if (!venceu(c, 6 * HORA)) return;
+  let resultado: Record<string, unknown>;
+  try {
+    const r = await fetch("https://api.transferegov.gestao.gov.br/transferenciasespeciais/plano_acao_especial?limit=1", { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
+    const corpo = await r.text();
+    resultado = { status: r.status, bloqueado: /cloudflare|attention required|you have been blocked/i.test(corpo), tipo: r.headers.get("content-type"), amostra: corpo.slice(0, 400) };
+  } catch (e: any) { resultado = { erro: e?.message || "falhou" }; }
+  console.log("teste transferegov:", JSON.stringify(resultado).slice(0, 300));
+  await gravarCache(admin, "teste:transferegov", resultado);
+}
+
 // ── Quem pergunta ────────────────────────────────────────────────
 
 async function quem(req: Request) {
@@ -530,6 +548,7 @@ Deno.serve(async (req: Request) => {
           (deputados.dados as any).lista = (deputados.dados as any).lista.map((x: any) => ({ ...x, emendas_cidade: porId.get(x.id) ? { empenhado: (porId.get(x.id) as any).empenhado, pago: (porId.get(x.id) as any).pago, n: (porId.get(x.id) as any).n } : null }));
         } catch (e: any) { console.error("emendas painel:", e?.message); emendas = { dados: null, atualizado_em: null, atualizando: false, erro: "Portal indisponível agora" }; }
       }
+      if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(testarTransferegov(c.admin).catch(() => {}));
       const secoes: Record<string, any> = { ibge, deputados, obras, licitacoes, camara_municipio, ...(emendas ? { emendas } : {}) };
       if (det?.atualizando) (deputados as any).atualizando = true;
       if (ibge.dados) (ibge.dados as any).link = `https://cidades.ibge.gov.br/brasil/${m.uf.toLowerCase()}/${normalizar(m.nome).replace(/[^a-z0-9]+/g, "-")}/panorama`;
