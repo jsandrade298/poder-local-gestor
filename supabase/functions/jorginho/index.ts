@@ -14,8 +14,10 @@
 //  - Ações (criar tarefa, mudar responsável, prazo, comentário) só são PROPOSTAS;
 //    a pessoa confirma na tela e o próprio app executa com o login dela.
 //  - O mínimo de dados vai para a IA: nada de telefone, CPF, e-mail ou endereço.
-//  - Provedor compatível com OpenAI (padrão: NVIDIA). Chave em NVIDIA_API_KEY;
-//    modelos em JORGINHO_MODELOS (lista, o primeiro é o principal);
+//  - Provedores compatíveis com OpenAI: NVIDIA (chave NVIDIA_API_KEY) e Google
+//    Gemini (modelos "gemini-…", chave GEMINI_API_KEY). Modelos em JORGINHO_MODELOS
+//    e JORGINHO_MODELOS_VOZ (listas; o primeiro é o principal, os outros são reserva:
+//    limite estourado, erro ou chave recusada passam para o próximo);
 //    limite por pessoa/dia em JORGINHO_LIMITE_DIA (0 ou vazio = sem limite; só conta).
 //  - O gabinete pode desligar a IA: configuracoes "jorginho.ia" = "desligado".
 // ============================================================
@@ -783,44 +785,65 @@ function limparTexto(t: string) {
   return String(t || "").replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/^\s*<think>[\s\S]*$/i, "").trim();
 }
 
+/**
+ * Provedor de cada modelo da lista: "gemini-…"/"gemma-…" vão para o Google
+ * (endpoint compatível com OpenAI, chave GEMINI_API_KEY); o resto, para a
+ * NVIDIA (JORGINHO_URL, chave NVIDIA_API_KEY). Modelo sem chave é pulado.
+ */
+function provedorDe(modelo: string) {
+  if (/^(gemini|gemma)-/i.test(modelo)) {
+    return { nome: "google", url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", chave: Deno.env.get("GEMINI_API_KEY") || Deno.env.get("GOOGLE_API_KEY") || "", kwargs: false };
+  }
+  return { nome: "nvidia", url: URL_IA, chave: Deno.env.get("NVIDIA_API_KEY") || "", kwargs: true };
+}
+/** Há pelo menos um modelo com chave configurada? */
+const temChaveIA = () => [...MODELOS, ...MODELOS_VOZ].some((m) => !!provedorDe(m).chave);
+
 async function chamarModelo(corpo: Record<string, unknown>, modelos: string[] = MODELOS) {
-  const chave = Deno.env.get("NVIDIA_API_KEY");
-  if (!chave) throw new Erro(503, "O Jotinha ainda não foi ligado: falta a chave da IA no servidor.", "sem_chave");
+  const lista = modelos.filter((m) => !!provedorDe(m).chave);
+  if (!lista.length) throw new Erro(503, "O Jotinha ainda não foi ligado: falta a chave da IA no servidor.", "sem_chave");
   let ultimo = "";
-  for (const modelo of modelos) {
-    let semKwargs = !SEM_RACIOCINIO;
+  let recusouChave = false;
+  for (const [n, modelo] of lista.entries()) {
+    const pv = provedorDe(modelo);
+    const pedir = (payload: Record<string, unknown>) => fetch(pv.url, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${pv.chave}`, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(55_000),
+    });
+    // O parâmetro que desliga o raciocínio é coisa da NVIDIA; o Google não aceita
+    let semKwargs = !SEM_RACIOCINIO || !pv.kwargs;
     for (const comFerramentas of corpo.tools ? [true, false] : [false]) {
       const payload: Record<string, unknown> = { ...corpo, model: modelo };
       if (!comFerramentas) { delete payload.tools; delete payload.tool_choice; }
       if (!semKwargs) payload.chat_template_kwargs = { enable_thinking: false };
       let r: Response;
-      try {
-        r = await fetch(URL_IA, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${chave}`, "Content-Type": "application/json", Accept: "application/json" },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(55_000),
-        });
-      } catch (e) { ultimo = `tempo esgotado ou falha de rede (${modelo})`; break; }
+      try { r = await pedir(payload); }
+      catch { ultimo = `tempo esgotado ou falha de rede (${modelo})`; console.error("jorginho modelo:", ultimo); break; }
       if (r.ok) { const d = await r.json(); return { d, modelo, comFerramentas }; }
       const txt = await r.text().catch(() => "");
       ultimo = `${r.status} ${modelo}: ${txt.slice(0, 200)}`;
       console.error("jorginho modelo:", ultimo);
-      if (r.status === 401 || r.status === 403) throw new Erro(503, "A chave da IA foi recusada pelo provedor.", "chave_invalida");
+      // Chave recusada neste provedor: tenta o próximo (ex.: Google fora, NVIDIA de reserva)
+      if (r.status === 401 || r.status === 403) { recusouChave = true; break; }
       // O provedor não aceitou o parâmetro de raciocínio: repete sem ele
       if (r.status === 400 && !semKwargs && /chat_template|enable_thinking|extra|unrecognized|unknown/i.test(txt)) {
         semKwargs = true;
         const repete: Record<string, unknown> = { ...payload }; delete repete.chat_template_kwargs;
-        const r2 = await fetch(URL_IA, { method: "POST", headers: { Authorization: `Bearer ${chave}`, "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(repete), signal: AbortSignal.timeout(55_000) }).catch(() => null);
+        const r2 = await pedir(repete).catch(() => null);
         if (r2?.ok) { const d = await r2.json(); return { d, modelo, comFerramentas }; }
         ultimo = `${r2?.status ?? "rede"} ${modelo}`;
       }
-      // 400 pode ser "esse modelo não aceita ferramentas": tenta de novo sem elas
-      if (r.status === 400 && comFerramentas && /tool|function/i.test(txt)) continue;
+      // "Esse modelo não aceita ferramentas": melhor o próximo modelo COM ferramentas;
+      // só o último da lista tenta sem elas
+      if (r.status === 400 && comFerramentas && /tool|function/i.test(txt) && n === lista.length - 1) continue;
       break; // 404/429/5xx: tenta o próximo modelo
     }
   }
   if (/^429/.test(ultimo)) throw new Erro(429, "Muita gente falando comigo agora! Tente de novo em um minutinho.", "limite_provedor");
+  // Todos falharam e o último recusou a chave: avisa que é a chave (e não "pensar")
+  if (recusouChave && /^(401|403)/.test(ultimo)) throw new Erro(503, "A chave da IA foi recusada pelo provedor.", "chave_invalida");
   throw new Erro(502, "Não consegui pensar agora. Tente de novo em instantes.", "provedor");
 }
 
@@ -1034,25 +1057,25 @@ Deno.serve(async (req: Request) => {
 
     if (body.acao === "status") {
       const { data } = await c.sb.from("jorginho_uso").select("perguntas").eq("usuario_id", c.uid).eq("dia", c.hoje).maybeSingle();
-      return json({ ia: !!Deno.env.get("NVIDIA_API_KEY"), usadasHoje: (data as any)?.perguntas ?? 0, limiteDia: LIMITE_DIA, modelo: MODELOS[0] });
+      return json({ ia: temChaveIA(), usadasHoje: (data as any)?.perguntas ?? 0, limiteDia: LIMITE_DIA, modelo: MODELOS[0] });
     }
 
     if (body.acao === "piada") {
-      if (!Deno.env.get("NVIDIA_API_KEY")) throw new Erro(503, "Sem chave da IA.", "sem_chave");
+      if (!temChaveIA()) throw new Erro(503, "Sem chave da IA.", "sem_chave");
       await c.admin.rpc("jorginho_registrar_uso", { p_usuario: c.uid });
       const evitar = (Array.isArray(body.evitar) ? body.evitar : []).filter((x: unknown) => typeof x === "string").slice(-20).map((x: string) => x.slice(0, 240));
       return json(await piada(c, String(body.momento || "").slice(0, 120), evitar));
     }
 
     if (body.acao === "preencher") {
-      if (!Deno.env.get("NVIDIA_API_KEY")) throw new Erro(503, "O Jotinha ainda não foi ligado: falta a chave da IA no servidor.", "sem_chave");
+      if (!temChaveIA()) throw new Erro(503, "O Jotinha ainda não foi ligado: falta a chave da IA no servidor.", "sem_chave");
       const { data: usadas } = await c.admin.rpc("jorginho_registrar_uso", { p_usuario: c.uid });
       if (LIMITE_DIA > 0 && (usadas as number) > LIMITE_DIA) throw new Erro(429, `Por hoje já conversamos bastante (${LIMITE_DIA})! Pode seguir preenchendo à mão.`, "limite_dia");
       return json(await preencherFormulario(c, body.mensagens, body.formulario));
     }
 
     if (body.acao === "conversar") {
-      if (!Deno.env.get("NVIDIA_API_KEY")) throw new Erro(503, "O Jotinha ainda não foi ligado: falta a chave da IA no servidor.", "sem_chave");
+      if (!temChaveIA()) throw new Erro(503, "O Jotinha ainda não foi ligado: falta a chave da IA no servidor.", "sem_chave");
       // Limite diário por pessoa (o provedor gratuito tem cota)
       const { data: usadas, error: eUso } = await c.admin.rpc("jorginho_registrar_uso", { p_usuario: c.uid });
       if (eUso) throw new Erro(500, "Não consegui registrar o uso: " + eUso.message);
