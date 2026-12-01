@@ -183,6 +183,7 @@ const FERRAMENTAS = [
   { type: "function", function: { name: "agenda", description: "Compromissos da agenda (mandato e pessoal) a partir de uma data, com hora e se a pessoa pode editar.", parameters: { type: "object", properties: { a_partir_de: { type: "string", description: "AAAA-MM-DD; padrão hoje" }, dias: { type: "integer", minimum: 1, maximum: 14 }, busca: { type: "string", description: "Texto para procurar no título/local" } } } } },
   { type: "function", function: { name: "dados_municipio", description: "Dados públicos de um MUNICÍPIO (cidade): população e PIB (IBGE), licitações com proposta aberta (PNCP), obras com recursos públicos (Obrasgov) e deputados federais do estado (Câmara). Sem nome, usa o município do gabinete. Use para contexto de demandas, análises e para responder sobre a cidade.", parameters: { type: "object", properties: { municipio: { type: "string", description: "Nome do município, ex.: 'Campinas' ou 'Campinas - SP'; vazio = o do gabinete" }, foco: { type: "string", enum: ["resumo", "licitacoes", "obras", "deputados"] }, busca: { type: "string", description: "Palavra para filtrar licitações/obras (ex.: 'asfalto', 'escola')" } } } } },
   { type: "function", function: { name: "emendas_parlamentares", description: "Emendas parlamentares (Portal da Transparência): quanto cada deputado federal destinou para um município (empenhado e pago), por ano, área (função) e tipo; ou a ficha de emendas de UM deputado (para onde mandou, quanto, áreas). Cruza com as demandas abertas do gabinete por área. Sem município, usa o do gabinete.", parameters: { type: "object", properties: { deputado: { type: "string", description: "Nome do deputado federal (opcional)" }, municipio: { type: "string", description: "Município; vazio = o do gabinete" }, ano: { type: "integer" }, area: { type: "string", description: "Área/função para filtrar, ex.: 'saúde'" }, foco: { type: "string", enum: ["resumo", "ranking", "lista", "cruzamento"] } } } } },
+  { type: "function", function: { name: "atuacao_parlamentar", description: "Atuação COMPLETA de um deputado federal ou senador: proposições (todas, com filtro por tipo/ano/texto) e emendas dos últimos 4 anos com QUEM RECEBEU (favorecido, ex.: 'UFABC', 'Santa Casa') e emendas Pix. Use para 'o que o deputado X apresentou sobre saúde', 'emendas do Kiko Celeguim para a UFABC'.", parameters: { type: "object", properties: { nome: { type: "string" }, casa: { type: "string", enum: ["camara", "senado"], description: "Vazio = procura nas duas" }, foco: { type: "string", enum: ["proposicoes", "emendas", "ambos"] }, texto: { type: "string", description: "Busca no texto das proposições ou no favorecido/local/área das emendas" }, tipo: { type: "string", description: "Sigla da proposição (PL, PEC, REQ, INC…)" }, ano: { type: "integer" } }, required: ["nome"] } } },
   { type: "function", function: { name: "buscar_municipe", description: "Procura munícipes pelo nome e diz quantas demandas cada um tem (sem dados de contato).", parameters: { type: "object", properties: { nome: { type: "string" } }, required: ["nome"] } } },
   { type: "function", function: { name: "ver_municipe", description: "Prontuário de um munícipe pelo nome: bairro, demandas dele e últimos registros do prontuário (sem dados de contato). Se houver homônimos, devolve a lista para a pessoa escolher.", parameters: { type: "object", properties: { nome: { type: "string" } }, required: ["nome"] } } },
   { type: "function", function: { name: "abrir_tela", description: "Abre na tela uma demanda, o prontuário de um munícipe, um quadro ou uma tela do sistema (não muda nada; abre na hora).", parameters: { type: "object", properties: { demanda: { type: "string", description: "Protocolo" }, municipe: { type: "string", description: "Nome do munícipe" }, quadro: { type: "string", description: "Nome do quadro ('meu quadro' = o pessoal)" }, caminho: { type: "string", enum: ["/inicio", "/demandas", "/municipes", "/quadros", "/agenda", "/mapa", "/analises", "/municipio"] } } } } },
@@ -543,7 +544,9 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
         return {
           municipio: `${p.municipio.nome}/${p.municipio.uf}`, anos: e.anos, filtros: { ano: a.ano ?? null, area: a.area ?? null },
           completo: e.completo, progresso: e.progresso,
-          totais: (a.ano || f) ? soma(lista) : e.totais,
+          totais_com_local_na_cidade: (a.ano || f) ? soma(lista) : e.totais,
+          emendas_pix_para_a_prefeitura: { ...e.pix?.totais, por_parlamentar: e.pix?.por_parlamentar?.slice(0, 10), por_area: e.pix?.por_area?.slice(0, 8), por_ano: e.pix?.por_ano, ...(a.foco === "lista" || f || a.ano ? { lista: (e.pix?.lista ?? []).filter((x: any) => (!a.ano || x.ano === a.ano) && (!f || normalizar(x.areas.join(" ")).includes(f))).slice(0, 15).map((x: any) => ({ parlamentar: x.parlamentar, ano: x.ano, valor: x.valor, areas: x.areas, situacao: x.situacao })) } : {}) },
+          quem_mais_mandou_total: e.quem_mandou?.slice(0, a.foco === "ranking" ? 20 : 8).map((x: any) => ({ nome: x.nome, partido: x.partido, total: x.total, pix: x.pix, com_local_na_cidade: x.portal })),
           ranking_deputados: (a.ano || f ? [...porAutor.entries()].map(([nome, xs]) => ({ nome, ...soma(xs) })).sort((x, y) => y.empenhado - x.empenhado) : e.por_autor).slice(0, a.foco === "ranking" ? 20 : 8),
           por_area: e.por_funcao?.slice(0, 10), por_tipo: e.por_tipo, para_o_estado: e.para_o_estado,
           ...(a.foco === "lista" || f ? { emendas: lista.slice(0, 15).map((x: any) => ({ autor: x.autor, ano: x.ano, area: x.funcao, subarea: x.subfuncao, tipo: x.tipo, empenhado: x.empenhado, pago: x.pago_total })) } : {}),
@@ -565,10 +568,50 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
       const lista = (em.lista ?? []).filter((x: any) => (!a.ano || x.ano === a.ano) && (!f || normalizar(`${x.funcao} ${x.subfuncao}`).includes(f)));
       return {
         deputado: `${dep.nome} (${dep.siglaPartido}/${dep.siglaUf})`, anos: em.anos, totais: em.totais, por_ano: em.por_ano,
-        para_o_municipio: em.para_o_municipio, principais_destinos: em.por_local?.slice(0, 8), por_area: em.por_funcao?.slice(0, 8), por_tipo: em.por_tipo,
+        para_o_municipio: em.para_o_municipio, pix: { total: em.pix?.totais, para_o_municipio: em.pix?.para_o_municipio, principais_destinos: em.pix?.por_destino?.slice(0, 8) }, principais_destinos: em.por_local?.slice(0, 8), por_area: em.por_funcao?.slice(0, 8), por_tipo: em.por_tipo,
         emendas: lista.slice(0, 12).map((x: any) => ({ local: x.local, ano: x.ano, area: x.funcao, tipo: x.tipo, empenhado: x.empenhado, pago: x.pago_total, para_o_municipio: x.do_municipio })),
         contato_gabinete: ficha.gabinete, link_portal: em.link,
       };
+    }
+    case "atuacao_parlamentar": {
+      const nome = String(a.nome || "").trim();
+      if (nome.length < 3) return { erro: "Diga o nome do parlamentar." };
+      let casa: "camara" | "senado" | null = null, id = 0, rotulo = "";
+      if (a.casa !== "senado") {
+        const b = await fetch(`https://dadosabertos.camara.leg.br/api/v2/deputados?nome=${encodeURIComponent(nome)}&itens=10`, { headers: { Accept: "application/json" } }).then((r) => r.json()).catch(() => ({}));
+        const l = (b.dados ?? []) as any[];
+        const d = l.find((x) => normalizar(x.nome) === normalizar(nome)) ?? (l.length === 1 ? l[0] : null);
+        if (d) { casa = "camara"; id = d.id; rotulo = `${d.nome} (deputado(a) ${d.siglaPartido}/${d.siglaUf})`; }
+        else if (l.length > 1) return { varios: l.map((x) => `${x.nome} (${x.siglaPartido}/${x.siglaUf})`), obs: "Pergunte qual." };
+      }
+      if (!casa && a.casa !== "camara") {
+        const sl = await fetch("https://legis.senado.leg.br/dadosabertos/senador/lista/atual.json", { headers: { Accept: "application/json" } }).then((r) => r.json()).catch(() => ({}));
+        const ps = ((sl?.ListaParlamentarEmExercicio?.Parlamentares?.Parlamentar ?? []) as any[]).map((x) => x.IdentificacaoParlamentar);
+        const sn = ps.find((x) => normalizar(x.NomeParlamentar) === normalizar(nome)) ?? ps.find((x) => parecido(x.NomeParlamentar, nome) || parecido(x.NomeCompletoParlamentar, nome));
+        if (sn) { casa = "senado"; id = Number(sn.CodigoParlamentar); rotulo = `${sn.NomeParlamentar} (senador(a) ${sn.SiglaPartidoParlamentar}/${sn.UfParlamentar})`; }
+      }
+      if (!casa) return { erro: `Não achei "${nome}" entre os deputados e senadores em exercício.` };
+      const foco = a.foco || "ambos";
+      const out: Record<string, unknown> = { parlamentar: rotulo, link: `/parlamentar/${casa}/${id}` };
+      if (foco !== "emendas") {
+        const pr = await chamarDadosPublicos(c, "proposicoes_parlamentar", { casa, id, tipo: a.tipo, ano: a.ano, texto: a.texto, pagina: 1 });
+        out.proposicoes = { total_com_filtro: pr.total, total_geral: pr.total_geral, por_tipo: pr.tipos?.slice(0, 8), itens: (pr.itens ?? []).slice(0, 10).map((x: any) => ({ tipo: x.tipo, numero: x.numero, ano: x.ano, ementa: String(x.ementa).slice(0, 220), situacao: x.situacao, link: x.link })) };
+      }
+      if (foco !== "proposicoes") {
+        const em = await chamarDadosPublicos(c, "emendas_parlamentar", { nome: rotulo.split(" (")[0] });
+        if (em?.emendas) {
+          const termos = a.texto ? [normalizar(a.texto), ...(/^uf[a-z]{2,6}$/.test(normalizar(a.texto)) ? [`universidade federal do ${normalizar(a.texto).slice(2)}`, `universidade federal de ${normalizar(a.texto).slice(2)}`] : [])] : [];
+          const lista = (em.emendas as any[]).filter((e) => (!a.ano || e.ano === a.ano) && (!termos.length || termos.some((t) => normalizar(`${e.local} ${e.funcao} ${e.subfuncao} ${(e.favorecidos ?? []).map((f: any) => f.nome).join(" ")}`).includes(t))));
+          const pix = (em.pix as any[]).filter((x) => (!a.ano || x.ano === a.ano) && (!termos.length || termos.some((t) => normalizar(`${x.beneficiario} ${x.areas.join(" ")}`).includes(t))));
+          out.emendas = {
+            anos: em.anos, quantidade: lista.length, empenhado: lista.reduce((s2, e) => s2 + e.empenhado, 0), pago: lista.reduce((s2, e) => s2 + e.pago_total, 0),
+            favorecidos_conhecidos: `${em.favorecidos_progresso?.feitos ?? 0} de ${em.favorecidos_progresso?.total ?? 0} emendas (o resto ainda está sendo buscado)`,
+            itens: lista.slice(0, 12).map((e) => ({ ano: e.ano, area: e.funcao, local: e.local, empenhado: e.empenhado, pago: e.pago_total, quem_recebeu: (e.favorecidos ?? []).map((f: any) => f.nome).slice(0, 3) })),
+            pix: { quantidade: pix.length, valor: pix.reduce((s2, x) => s2 + x.valor, 0), itens: pix.slice(0, 8).map((x) => ({ prefeitura: `${x.beneficiario}/${x.uf}`, ano: x.ano, valor: x.valor, areas: x.areas })) },
+          };
+        } else out.emendas = { erro: em?.error || "Sem dados de emendas agora." };
+      }
+      return out;
     }
     case "dados_municipio": {
       const chamar = (acao: string, corpo: Record<string, unknown> = {}) => chamarDadosPublicos(c, acao, corpo);

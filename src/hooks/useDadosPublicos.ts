@@ -7,17 +7,22 @@ export interface Municipio { id: number; nome: string; uf: string }
 interface Serie { ano: string; valor: number }
 export interface Licitacao { objeto: string; modalidade: string; orgao: string; unidade: string; esfera: string | null; valor_estimado: number | null; encerra: string | null; link: string }
 export interface Obra { id: string; nome: string; descricao: string; situacao: string; tipo: string; responsavel: string; inicio_previsto: string | null; fim_previsto: string | null; valor_previsto: number | null; fontes: string[] }
-export interface Deputado { id: number; nome: string; partido: string; foto: string; link: string; nascimento?: string | null; email?: string | null; telefone?: string | null; escolaridade?: string | null; emendas_cidade?: { empenhado: number; pago: number; n: number } | null }
+export interface Deputado { id: number; nome: string; partido: string; foto: string; link: string; nascimento?: string | null; email?: string | null; telefone?: string | null; escolaridade?: string | null; emendas_cidade?: { empenhado: number; pago: number; n: number; pix?: number; portal?: number } | null }
 export interface Soma { empenhado: number; liquidado: number; pago: number; n: number }
 export interface Emenda { codigo: string; ano: number; tipo: string; autor: string; numero: string; local: string; funcao: string; subfuncao: string; empenhado: number; liquidado: number; pago: number; restos_pagos: number; pago_total: number; do_municipio?: boolean }
+export interface Pix { ano: number; parlamentar: string; numero: string; situacao: string; valor: number; custeio: number; investimento: number; areas: string[]; plano: string; beneficiario: string; uf: string; impedimento: string | null; do_municipio?: boolean }
+type SomaPix = { nome: string; valor: number; n: number };
 export interface EmendasMunicipio {
+  pix: { totais: { valor: number; n: number }; por_parlamentar: SomaPix[]; por_ano: SomaPix[]; por_area: SomaPix[]; lista: Pix[]; erro?: string; atualizando?: boolean; fonte: string; link: string };
+  quem_mandou: { nome: string; id: number | null; partido: string; portal: number; pix: number; pago: number; n: number; total: number }[];
   anos: number[]; completo: boolean; progresso: { feitos: number; total: number }; totais: Soma;
   por_ano: (Soma & { nome: string })[]; por_autor: (Soma & { id: number; nome: string; partido: string })[]; por_funcao: (Soma & { nome: string })[]; por_tipo: (Soma & { nome: string })[];
   lista: Emenda[]; para_o_estado: Soma;
-  cruzamento: { area: string; demandas_abertas: number; funcao: string | null; empenhado: number; pago: number; n: number }[];
+  cruzamento: { area: string; demandas_abertas: number; funcao: string | null; empenhado: number; pago: number; n: number; pix: number; pix_n: number }[];
   obs: string;
 }
 export interface EmendasDeputado {
+  pix: { totais: { valor: number; n: number }; para_o_municipio: { valor: number; n: number } | null; por_destino: SomaPix[]; por_ano: SomaPix[]; lista: Pix[] };
   anos: number[]; totais: Soma; por_ano: (Soma & { nome: string })[]; para_o_municipio: (Soma & { municipio: string }) | null;
   por_local: (Soma & { nome: string })[]; por_funcao: (Soma & { nome: string })[]; por_tipo: (Soma & { nome: string })[]; lista: Emenda[]; erro?: string; link: string;
 }
@@ -85,6 +90,38 @@ export function useFichaObra(id: string | null) {
 }
 export function useFichaDeputado(id: number | null, municipio?: string) {
   return useQuery({ queryKey: ["ficha-deputado", id, municipio], queryFn: () => chamar<FichaDeputado>("deputado", { id, municipio }), enabled: !!id, staleTime: 30 * 60_000 });
+}
+
+export interface Senador { id: number; casa: "senado"; nome: string; nome_civil: string; partido: string; uf: string; foto: string; email: string | null; telefone: string | null; link: string }
+export interface ItemProposicao { id: number; tipo: string; numero: number; ano: number; ementa: string; link: string; situacao?: string | null; tramitando?: boolean; data?: string | null; autoria?: string }
+export interface PaginaProposicoes { itens: ItemProposicao[]; total: number; pagina: number; paginas: number; tipos: { tipo: string; n: number }[]; anos: number[]; total_geral: number }
+export interface Favorecido { nome: string; uf: string | null; codigo: string | null; valor: number }
+export interface EmendasCompletas {
+  anos: number[]; emendas: (Emenda & { favorecidos: Favorecido[] | null })[]; favorecidos_progresso: { feitos: number; total: number };
+  pix: Pix[]; municipio: string | null; atualizando: boolean; fonte: string;
+}
+
+export function useSenadores(ibge?: number | null, habilitado = true) {
+  return useQuery({ queryKey: ["senadores", ibge ?? "gabinete"], queryFn: () => chamar<{ senadores: Senador[] }>("parlamentares", ibge ? { ibge } : {}).then((r) => r.senadores ?? []), enabled: habilitado, staleTime: 60 * 60_000 });
+}
+export function useSenador(id: number | null) {
+  return useQuery({ queryKey: ["senador", id], queryFn: () => chamar<Senador>("senador", { id }), enabled: !!id, staleTime: 60 * 60_000 });
+}
+export function useProposicoesParlamentar(casa: "camara" | "senado", id: number | null, f: { tipo?: string | null; ano?: number | null; texto?: string; pagina: number }) {
+  return useQuery({
+    queryKey: ["proposicoes-parl", casa, id, f.tipo ?? "", f.ano ?? "", f.texto ?? "", f.pagina],
+    queryFn: () => chamar<PaginaProposicoes>("proposicoes_parlamentar", { casa, id, tipo: f.tipo || undefined, ano: f.ano || undefined, texto: f.texto || undefined, pagina: f.pagina }),
+    enabled: !!id, staleTime: 30 * 60_000, placeholderData: (ant) => ant,
+  });
+}
+/** Todas as emendas (4 anos), Pix e favorecidos; pergunta de novo enquanto os favorecidos chegam. */
+export function useEmendasParlamentar(nome: string | null | undefined, ibge?: number | null) {
+  return useQuery({
+    queryKey: ["emendas-parl", nome, ibge ?? "gabinete"],
+    queryFn: () => chamar<EmendasCompletas>("emendas_parlamentar", { nome, ...(ibge ? { ibge } : {}) }),
+    enabled: !!nome, staleTime: 10 * 60_000, retry: 1,
+    refetchInterval: (q) => ((q.state.data as EmendasCompletas | undefined)?.atualizando ? 25_000 : false),
+  });
 }
 
 /** Emendas de um deputado (Portal da Transparência), com o município em destaque. */

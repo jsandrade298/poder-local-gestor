@@ -292,30 +292,45 @@ const mesmoAutor = (dito: string, doPortal: string) => {
   return !!a && !!b && (a === b || b.startsWith(a + " ") || a.startsWith(b + " "));
 };
 
-/** Todas as emendas de um autor num ano (todas as páginas). */
+/** Amostra crua de respostas do Portal (para conferir formato), guardada em dados_publicos_cache "teste:portal". */
+let diagnostico: { admin: SupabaseClient; feito: boolean } | null = null;
+
+/** Todas as emendas de um autor num ano (todas as páginas). O Portal guarda nomes em MAIÚSCULAS. */
 async function buscarEmendasDoAutor(nome: string, ano: number): Promise<Emenda[]> {
-  const todas: Emenda[] = [];
-  let tamanho = 0;
-  for (let pagina = 1; pagina <= 30; pagina++) {
-    const d = await portal(`/emendas?nomeAutor=${encodeURIComponent(nome)}&ano=${ano}&pagina=${pagina}`);
-    const lista = Array.isArray(d) ? d : [];
-    if (pagina === 1) tamanho = lista.length;
-    todas.push(...lista.map(emendaDoPortal));
-    if (!lista.length || lista.length < tamanho) break;
+  const semAcento = nome.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const variantes = [...new Set([nome.toUpperCase(), semAcento.toUpperCase(), nome])];
+  for (const v of variantes) {
+    const todas: Emenda[] = [];
+    let tamanho = 0, cru: unknown = null;
+    for (let pagina = 1; pagina <= 30; pagina++) {
+      const d = await portal(`/emendas?nomeAutor=${encodeURIComponent(v)}&ano=${ano}&pagina=${pagina}`);
+      const lista = Array.isArray(d) ? d : [];
+      if (pagina === 1) { tamanho = lista.length; cru = Array.isArray(d) ? lista.slice(0, 2) : d; }
+      todas.push(...lista.map(emendaDoPortal));
+      if (!lista.length || lista.length < tamanho) break;
+    }
+    if (diagnostico && !diagnostico.feito) {
+      diagnostico.feito = true;
+      await gravarCache(diagnostico.admin, "teste:portal", { nome: v, ano, quantidade: todas.length, amostra_crua: cru, autores: [...new Set(todas.map((e) => e.autor))].slice(0, 5), locais: [...new Set(todas.map((e) => e.local))].slice(0, 8) });
+    }
+    // O filtro do Portal é "contém": fica só com o autor certo
+    const doAutor = todas.filter((e) => mesmoAutor(nome, e.autor));
+    if (doAutor.length) return doAutor;
   }
-  // O filtro do Portal é "contém": fica só com o autor certo
-  return todas.filter((e) => mesmoAutor(nome, e.autor));
+  return [];
 }
 
 const chaveAutor = (nome: string, ano: number) => `emendas:${normalizar(nome).replace(/[^a-z0-9]+/g, "-")}:${ano}`;
 const validadeAno = (ano: number) => (ano >= new Date().getFullYear() ? 24 * HORA : 7 * 24 * HORA);
 
-async function emendasDoAutor(admin: SupabaseClient, nome: string, ano: number) {
-  return comCache(admin, chaveAutor(nome, ano), validadeAno(ano), () => buscarEmendasDoAutor(nome, ano));
+async function emendasDoAutor(admin: SupabaseClient, nome: string, ano: number, fundo = false) {
+  return comCache(admin, chaveAutor(nome, ano), validadeAno(ano), () => buscarEmendasDoAutor(nome, ano), fundo);
 }
 
 /** Busca, em lote, os autores/anos que faltam no cache (com trava para não rodar dois lotes juntos). */
 async function completarEmendas(admin: SupabaseClient, uf: string, pendentes: { nome: string; ano: number }[]) {
+  const d = await lerCache(admin, "teste:portal");
+  if (venceu(d, HORA)) diagnostico = { admin, feito: false };
   const trava = `trava:emendas:${uf}`;
   const t = await lerCache(admin, trava);
   if (t && Date.now() - new Date(t.atualizado_em).getTime() < 100_000) return;
@@ -365,6 +380,9 @@ const funcaoDaArea = (area: string) => FUNCOES.find(([a]) => a.test(normalizar(a
 
 async function emendasDoMunicipio(admin: SupabaseClient, m: Municipio, deputados: { id: number; nome: string; partido: string }[], tenantId: string | null) {
   const anos = anosEmendas();
+  // Emendas Pix com a prefeitura como beneficiária (Transferegov), guardadas por 24 h
+  const pixC = await comCache(admin, `pix:${m.id}`, 24 * HORA, () => pixDoMunicipio(m), true);
+  const pix = ((pixC.dados ?? []) as Pix[]);
   const pares = deputados.flatMap((d) => anos.map((ano) => ({ d, ano })));
   // Uma leitura só para todos os autores/anos
   const chaves = pares.map((p) => chaveAutor(p.d.nome, p.ano));
@@ -403,19 +421,39 @@ async function emendasDoMunicipio(admin: SupabaseClient, m: Municipio, deputados
     cruzamento = (areas ?? []).map((a: any) => {
       const f = funcaoDaArea(a.nome);
       const es = f ? daqui.filter((e) => f.test(normalizar(e.funcao))) : [];
-      return { area: a.nome, demandas_abertas: porArea.get(a.id) || 0, funcao: es[0]?.funcao ?? (f ? null : null), ...somar(es) };
-    }).filter((x: any) => x.demandas_abertas || x.n).sort((a: any, b: any) => b.demandas_abertas - a.demandas_abertas);
+      const px = f ? pix.filter((x) => x.areas.some((ar) => f.test(normalizar(ar)))) : [];
+      const sp = somarPix(px);
+      return { area: a.nome, demandas_abertas: porArea.get(a.id) || 0, funcao: es[0]?.funcao ?? px[0]?.areas.find((ar) => f!.test(normalizar(ar))) ?? null, ...somar(es), pix: sp.valor, pix_n: sp.n };
+    }).filter((x: any) => x.demandas_abertas || x.n || x.pix_n).sort((a: any, b: any) => b.demandas_abertas - a.demandas_abertas);
   }
+
+  // Ranking combinado: emendas com local na cidade (Portal) + emendas Pix para a prefeitura (Transferegov)
+  const combinado = new Map<string, { nome: string; id: number | null; partido: string; portal: number; pix: number; pago: number; n: number }>();
+  ranking.forEach((r) => combinado.set(normalizar(r.nome), { nome: r.nome, id: r.id, partido: r.partido, portal: r.empenhado, pix: 0, pago: r.pago, n: r.n }));
+  pix.forEach((x) => {
+    const dep = deputados.find((d) => mesmoAutor(d.nome, x.parlamentar));
+    const k = normalizar(dep?.nome ?? x.parlamentar);
+    const atual = combinado.get(k) ?? { nome: dep?.nome ?? x.parlamentar, id: dep?.id ?? null, partido: dep?.partido ?? "", portal: 0, pix: 0, pago: 0, n: 0 };
+    atual.pix += x.valor; atual.n += 1;
+    combinado.set(k, atual);
+  });
+  const quemMandou = [...combinado.values()].map((x) => ({ ...x, total: x.portal + x.pix })).sort((a, b) => b.total - a.total);
 
   return {
     anos, completo: faltando === 0, progresso: { feitos: pares.length - faltando, total: pares.length },
+    pix: {
+      totais: somarPix(pix), por_parlamentar: agruparPix(pix, (x) => [x.parlamentar]), por_ano: agruparPix(pix, (x) => [String(x.ano)]).sort((a, b) => b.nome.localeCompare(a.nome)),
+      por_area: agruparPix(pix, (x) => x.areas.length ? x.areas : ["Não informado"]), lista: pix.slice(0, 200), erro: (pixC as any).erro, atualizando: pixC.atualizando,
+      fonte: "Transferegov (transferências especiais)", link: "https://www.gov.br/transferegov",
+    },
+    quem_mandou: quemMandou.slice(0, 40),
     totais: somar(daqui), por_ano: agrupar(daqui, (e) => String(e.ano)).sort((a, b) => b.nome.localeCompare(a.nome)),
     por_autor: ranking, por_funcao: agrupar(daqui, (e) => e.funcao), por_tipo: agrupar(daqui, (e) => e.tipo),
     lista: daqui.sort((a, b) => b.empenhado - a.empenhado).slice(0, 150).map(resumoEmenda),
     para_o_estado: somar(todas.filter((e) => doEstado(e, m))),
     cruzamento,
     fonte: "Portal da Transparência (CGU)", link: "https://portaldatransparencia.gov.br/emendas",
-    obs: "Emendas dos deputados federais do estado; não inclui senadores nem emendas de bancada/comissão.",
+    obs: "Portal da Transparência: emendas dos deputados federais do estado com o município como local do gasto (a maioria aparece como \"Múltiplo\" ou para o estado, sem o destino final). Transferegov: emendas Pix com a prefeitura como beneficiária (deputados e senadores).",
   };
 }
 
@@ -425,7 +463,11 @@ async function emendasDoDeputado(admin: SupabaseClient, nome: string, m: Municip
   const porAno = await Promise.all(anos.map((ano) => emendasDoAutor(admin, nome, ano)));
   const todas = porAno.flatMap((r) => (r.dados ?? []) as Emenda[]);
   const daqui = m ? todas.filter((e) => doMunicipio(e, m)) : [];
+  const pixC = await comCache(admin, `pix-parl:${normalizar(nome).replace(/[^a-z0-9]+/g, "-")}`, 24 * HORA, () => pixDoParlamentar(nome));
+  const pix = (pixC.dados ?? []) as Pix[];
+  const pixDaqui = m ? pix.filter((x) => ehDoMunicipio(x.beneficiario, m)) : [];
   return {
+    pix: { totais: somarPix(pix), para_o_municipio: m ? somarPix(pixDaqui) : null, por_destino: agruparPix(pix, (x) => [`${x.beneficiario.replace(/^MUNICIPIO DE /i, "")}/${x.uf}`]).slice(0, 12), por_ano: agruparPix(pix, (x) => [String(x.ano)]).sort((a, b) => b.nome.localeCompare(a.nome)), lista: pix.slice(0, 80).map((x) => ({ ...x, do_municipio: m ? ehDoMunicipio(x.beneficiario, m) : false })) },
     anos, totais: somar(todas), por_ano: agrupar(todas, (e) => String(e.ano)).sort((a, b) => b.nome.localeCompare(a.nome)),
     para_o_municipio: m ? { municipio: `${m.nome}/${m.uf}`, ...somar(daqui) } : null,
     por_local: agrupar(todas, (e) => e.local).slice(0, 12), por_funcao: agrupar(todas, (e) => e.funcao).slice(0, 10), por_tipo: agrupar(todas, (e) => e.tipo),
@@ -435,7 +477,51 @@ async function emendasDoDeputado(admin: SupabaseClient, nome: string, m: Municip
   };
 }
 
-// ── Transferegov (emendas Pix): teste de acesso ─────────────────────
+// ── Transferegov: emendas Pix (transferências especiais) ─────────────
+// O Portal marca a maior parte das emendas individuais como "MÚLTIPLO" ou
+// "(UF)"; o destino de verdade das emendas Pix está no plano de ação do
+// Transferegov, com o município beneficiário e o parlamentar (inclui senadores).
+
+const TRANSFEREGOV = "https://api.transferegov.gestao.gov.br/transferenciasespeciais";
+const semAcentoMaiusc = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+export interface Pix { ano: number; parlamentar: string; numero: string; situacao: string; valor: number; custeio: number; investimento: number; areas: string[]; plano: string; beneficiario: string; uf: string; impedimento: string | null }
+const pixDoTransferegov = (x: any): Pix => {
+  const custeio = Number(x.valor_custeio_plano_acao) || 0, investimento = Number(x.valor_investimento_plano_acao) || 0;
+  return {
+    ano: Number(x.ano_emenda_parlamentar_plano_acao || x.ano_plano_acao) || 0, parlamentar: String(x.nome_parlamentar_emenda_plano_acao || ""),
+    numero: String(x.numero_emenda_parlamentar_plano_acao || ""), situacao: String(x.situacao_plano_acao || ""),
+    valor: custeio + investimento, custeio, investimento,
+    // "10-Saúde / 302-Assistência…, 15-Urbanismo / 451-…" → ["Saúde", "Urbanismo"]
+    areas: [...new Set(String(x.codigo_descricao_areas_politicas_publicas_plano_acao || "").split(",").map((t) => t.split("/")[0].replace(/^\s*\d+\s*-\s*/, "").trim()).filter(Boolean))],
+    plano: String(x.codigo_plano_acao || ""), beneficiario: String(x.nome_beneficiario_plano_acao || ""), uf: String(x.uf_beneficiario_plano_acao || ""),
+    impedimento: x.motivo_impedimento_plano_acao || null,
+  };
+};
+const ehDoMunicipio = (beneficiario: string, m: Municipio) => {
+  const b = normalizar(beneficiario).replace(/[:']/g, " ").replace(/\s+/g, " ").trim();
+  const n = normalizar(m.nome).replace(/[:']/g, " ").replace(/\s+/g, " ").trim();
+  return b === n || b === `municipio de ${n}` || b === `prefeitura municipal de ${n}` || b === `municipio da ${n}` || b === `municipio do ${n}`;
+};
+
+async function pixDoMunicipio(m: Municipio) {
+  const nome = semAcentoMaiusc(m.nome).replace(/'/g, ":");
+  const url = `${TRANSFEREGOV}/plano_acao_especial?uf_beneficiario_plano_acao=eq.${m.uf}&nome_beneficiario_plano_acao=ilike.*${encodeURIComponent(nome)}*&order=ano_plano_acao.desc&limit=3000`;
+  const d = await obter(url, 40_000);
+  return ((Array.isArray(d) ? d : []) as any[]).map(pixDoTransferegov).filter((x) => ehDoMunicipio(x.beneficiario, m));
+}
+async function pixDoParlamentar(nome: string) {
+  const url = `${TRANSFEREGOV}/plano_acao_especial?nome_parlamentar_emenda_plano_acao=ilike.*${encodeURIComponent(nome)}*&order=ano_plano_acao.desc&limit=3000`;
+  const d = await obter(url, 40_000);
+  return ((Array.isArray(d) ? d : []) as any[]).map(pixDoTransferegov).filter((x) => mesmoAutor(nome, x.parlamentar));
+}
+function somarPix(xs: Pix[]) { return xs.reduce((t, x) => ({ valor: t.valor + x.valor, n: t.n + 1 }), { valor: 0, n: 0 }); }
+function agruparPix(xs: Pix[], chave: (x: Pix) => string[]) {
+  const g = new Map<string, Pix[]>();
+  xs.forEach((x) => chave(x).forEach((k) => g.set(k || "Não informado", [...(g.get(k || "Não informado") ?? []), x])));
+  return [...g.entries()].map(([nome, l]) => ({ nome, ...somarPix(l) })).sort((a, b) => b.valor - a.valor);
+}
+
+// ── Transferegov: teste de acesso ─────────────────────
 // Desta sessão de desenvolvimento o firewall (Cloudflare) do Transferegov
 // bloqueou. Aqui a função faz UMA consulta comum (sem disfarce) a cada 6 h e
 // guarda o resultado em dados_publicos_cache ("teste:transferegov"), para
@@ -447,10 +533,138 @@ async function testarTransferegov(admin: SupabaseClient) {
   try {
     const r = await fetch("https://api.transferegov.gestao.gov.br/transferenciasespeciais/plano_acao_especial?limit=1", { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
     const corpo = await r.text();
-    resultado = { status: r.status, bloqueado: /cloudflare|attention required|you have been blocked/i.test(corpo), tipo: r.headers.get("content-type"), amostra: corpo.slice(0, 400) };
+    let linha: unknown = null;
+    try { linha = JSON.parse(corpo)?.[0] ?? null; } catch { /* não é JSON */ }
+    resultado = { status: r.status, bloqueado: /cloudflare|attention required|you have been blocked/i.test(corpo), tipo: r.headers.get("content-type"), amostra: corpo.slice(0, 400), linha };
   } catch (e: any) { resultado = { erro: e?.message || "falhou" }; }
   console.log("teste transferegov:", JSON.stringify(resultado).slice(0, 300));
   await gravarCache(admin, "teste:transferegov", resultado);
+}
+
+// ── Parlamentares: senadores, proposições completas e favorecidos das emendas ──
+
+const SENADO = "https://legis.senado.leg.br/dadosabertos";
+/** Senadores em exercício de uma UF (mesmo formato dos deputados, com casa = "senado"). */
+async function senadoresDaUf(uf: string) {
+  const d = await obter(`${SENADO}/senador/lista/atual.json`);
+  const ps = (d as any)?.ListaParlamentarEmExercicio?.Parlamentares?.Parlamentar ?? [];
+  return (ps as any[]).map((p) => p.IdentificacaoParlamentar).filter((p) => p?.UfParlamentar === uf).map((p) => ({
+    id: Number(p.CodigoParlamentar), casa: "senado", nome: p.NomeParlamentar, nome_civil: p.NomeCompletoParlamentar, partido: p.SiglaPartidoParlamentar, uf: p.UfParlamentar,
+    foto: String(p.UrlFotoParlamentar || "").replace(/^http:/, "https:"), email: p.EmailParlamentar || null,
+    telefone: p.Telefones?.Telefone?.[0]?.NumeroTelefone ? `(61) ${String(p.Telefones.Telefone[0].NumeroTelefone).replace(/^(\d{4})(\d{4})$/, "$1-$2")}` : null,
+    link: String(p.UrlPaginaParlamentar || `https://www25.senado.leg.br/web/senadores/senador/-/perfil/${p.CodigoParlamentar}`).replace(/^http:/, "https:"),
+  }));
+}
+
+/** Todas as matérias de um senador (autor ou coautor), guardadas 24 h. */
+async function materiasDoSenador(id: number) {
+  const d = await obter(`${SENADO}/processo?codigoParlamentarAutor=${id}`, 40_000);
+  return ((Array.isArray(d) ? d : []) as any[]).map((x) => {
+    const [sigla, numAno] = String(x.identificacao || "").split(" ");
+    const [numero, ano] = String(numAno || "").split("/");
+    return {
+      id: x.codigoMateria || x.id, tipo: sigla || x.tipoDocumento, numero: Number(numero) || 0, ano: Number(ano) || Number(String(x.dataApresentacao).slice(0, 4)) || 0,
+      ementa: String(x.ementa || "").trim().slice(0, 400), situacao: x.situacaoAtual || null, tramitando: x.tramitando === "Sim", data: x.dataApresentacao,
+      autoria: String(x.autoria || "").slice(0, 160), link: `https://www25.senado.leg.br/web/atividade/materias/-/materia/${x.codigoMateria || x.id}`,
+    };
+  }).sort((a, b) => String(b.data).localeCompare(String(a.data)));
+}
+
+/** Proposições de um parlamentar, com filtros e páginas (Câmara direto; Senado pelo cache). */
+async function proposicoesDoParlamentar(admin: SupabaseClient, casa: string, id: number, f: { tipo?: string; ano?: number; texto?: string; pagina?: number }) {
+  const pagina = Math.max(1, Number(f.pagina) || 1), porPagina = 30;
+  if (casa === "senado") {
+    const r = await comCache(admin, `senado-mat:${id}`, 24 * HORA, () => materiasDoSenador(id));
+    const todas = (r.dados ?? []) as any[];
+    const t = normalizar(f.texto || "");
+    const filtradas = todas.filter((x) => (!f.tipo || x.tipo === f.tipo) && (!f.ano || x.ano === f.ano) && (!t || normalizar(`${x.ementa} ${x.tipo} ${x.numero}`).includes(t)));
+    const tipos = [...new Set(todas.map((x) => x.tipo))].map((tp) => ({ tipo: tp, n: todas.filter((x) => x.tipo === tp).length })).sort((a, b) => b.n - a.n);
+    const anos = [...new Set(todas.map((x) => x.ano).filter(Boolean))].sort((a, b) => b - a);
+    return { itens: filtradas.slice((pagina - 1) * porPagina, pagina * porPagina), total: filtradas.length, pagina, paginas: Math.max(1, Math.ceil(filtradas.length / porPagina)), tipos, anos, total_geral: todas.length };
+  }
+  const q = new URLSearchParams({ idDeputadoAutor: String(id), ordem: "DESC", ordenarPor: "id", itens: String(porPagina), pagina: String(pagina) });
+  if (f.tipo) q.set("siglaTipo", f.tipo);
+  if (f.ano) q.set("ano", String(f.ano));
+  if (f.texto) q.set("keywords", f.texto);
+  const r = await fetch(`${CAMARA}/proposicoes?${q}`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(25_000) });
+  if (!r.ok) throw new Erro(502, "A Câmara não respondeu agora.");
+  const d = await r.json();
+  const total = Number(r.headers.get("x-total-count")) || ((d.links ?? []).find((l: any) => l.rel === "last") ? Number(new URL((d.links as any[]).find((l) => l.rel === "last").href).searchParams.get("pagina")) * porPagina : (d.dados ?? []).length);
+  // Tipos e anos para os filtros (uma vez por deputado, guardado)
+  const resumo = await comCache(admin, `camara-tipos:${id}`, 7 * 24 * HORA, async () => {
+    const todos: any[] = [];
+    for (let pg = 1; pg <= 8; pg++) {
+      const x = await obter(`${CAMARA}/proposicoes?idDeputadoAutor=${id}&itens=100&pagina=${pg}&ordem=DESC&ordenarPor=id`).catch(() => null);
+      const l = (x as any)?.dados ?? [];
+      todos.push(...l.map((p: any) => ({ tipo: p.siglaTipo, ano: p.ano })));
+      if (l.length < 100) break;
+    }
+    const tipos = [...new Set(todos.map((x) => x.tipo))].map((tp) => ({ tipo: tp, n: todos.filter((x) => x.tipo === tp).length })).sort((a, b) => b.n - a.n);
+    return { tipos, anos: [...new Set(todos.map((x) => x.ano).filter(Boolean))].sort((a, b) => b - a), total: todos.length };
+  });
+  return {
+    itens: (d.dados ?? []).map((x: any) => ({ ...proposicao(x), data: null, situacao: null })), total, pagina, paginas: Math.max(1, Math.ceil(total / porPagina)),
+    tipos: (resumo.dados as any)?.tipos ?? [], anos: (resumo.dados as any)?.anos ?? [], total_geral: (resumo.dados as any)?.total ?? total,
+  };
+}
+
+/** Quem recebeu o dinheiro de uma emenda: documentos de empenho → favorecido (nome, UF). */
+async function favorecidosDaEmenda(codigo: string) {
+  const docs = await portal(`/emendas/documentos/${encodeURIComponent(codigo)}?pagina=1`);
+  const empenhos = ((Array.isArray(docs) ? docs : []) as any[]).filter((d) => /empenho/i.test(String(d.fase))).slice(0, 6);
+  const dets = await emLotes(empenhos, 2, (d) => portal(`/despesas/documentos/${encodeURIComponent(d.codigoDocumento)}`).catch(() => null));
+  const porNome = new Map<string, { nome: string; uf: string | null; codigo: string | null; valor: number }>();
+  dets.filter(Boolean).forEach((x: any) => {
+    const nome = String(x.nomeFavorecido || x.favorecido || "").trim();
+    if (!nome) return;
+    const atual = porNome.get(nome) ?? { nome, uf: x.ufFavorecido || null, codigo: x.codigoFavorecido || null, valor: 0 };
+    atual.valor += reais(x.valor);
+    porNome.set(nome, atual);
+  });
+  return [...porNome.values()].sort((a, b) => b.valor - a.valor);
+}
+
+/** Favorecidos de todas as emendas de um autor, em lotes (o Portal limita consultas). */
+async function favorecidosDoAutor(admin: SupabaseClient, codigos: string[]) {
+  const chaves = codigos.map((c) => `fav:${c}`);
+  const lidos = new Map<string, any>();
+  for (let i = 0; i < chaves.length; i += 100) {
+    const { data } = await admin.from("dados_publicos_cache").select("chave, dados").in("chave", chaves.slice(i, i + 100));
+    (data ?? []).forEach((r: any) => lidos.set(r.chave.slice(4), r.dados));
+  }
+  const faltam = codigos.filter((c) => !lidos.has(c));
+  if (faltam.length && typeof EdgeRuntime !== "undefined") {
+    EdgeRuntime.waitUntil((async () => {
+      const trava = `trava:fav:${faltam[0]}`;
+      const t = await lerCache(admin, trava);
+      if (t && Date.now() - new Date(t.atualizado_em).getTime() < 90_000) return;
+      await gravarCache(admin, trava, {});
+      try {
+        await emLotes(faltam.slice(0, 15), 2, async (c) => {
+          try { await gravarCache(admin, `fav:${c}`, await favorecidosDaEmenda(c)); } catch (e: any) { console.error("favorecidos", c, e?.message); }
+        });
+      } finally { await admin.from("dados_publicos_cache").delete().eq("chave", trava); }
+    })());
+  }
+  return { favorecidos: Object.fromEntries(lidos), progresso: { feitos: lidos.size, total: codigos.length } };
+}
+
+/** Todas as emendas de um parlamentar (4 anos), Pix e favorecidos já encontrados. */
+async function emendasCompletas(admin: SupabaseClient, nome: string, m: Municipio | null) {
+  const a = new Date().getFullYear();
+  const anos = [a, a - 1, a - 2, a - 3];
+  // Anos atuais na hora; os mais antigos em segundo plano (a tela pergunta de novo)
+  const porAno = await Promise.all(anos.map((ano, i) => emendasDoAutor(admin, nome, ano, i >= 2)));
+  const todas = porAno.flatMap((r) => (r.dados ?? []) as Emenda[]).sort((x, y) => y.ano - x.ano || y.empenhado - x.empenhado);
+  const fav = await favorecidosDoAutor(admin, todas.map((e) => e.codigo).filter(Boolean));
+  const pixC = await comCache(admin, `pix-parl:${normalizar(nome).replace(/[^a-z0-9]+/g, "-")}`, 24 * HORA, () => pixDoParlamentar(nome));
+  const pix = ((pixC.dados ?? []) as Pix[]).map((x) => ({ ...x, do_municipio: m ? ehDoMunicipio(x.beneficiario, m) : false }));
+  return {
+    anos, emendas: todas.map((e) => ({ ...resumoEmenda(e), do_municipio: m ? doMunicipio(e, m) : false, favorecidos: fav.favorecidos[e.codigo] ?? null })),
+    favorecidos_progresso: fav.progresso, pix, municipio: m ? `${m.nome}/${m.uf}` : null,
+    atualizando: porAno.some((r) => r.atualizando) || fav.progresso.feitos < fav.progresso.total,
+    fonte: "Portal da Transparência (CGU) e Transferegov",
+  };
 }
 
 // ── Quem pergunta ────────────────────────────────────────────────
@@ -542,10 +756,10 @@ Deno.serve(async (req: Request) => {
           const deps = ((deputados.dados as any).lista ?? []).map((x: any) => ({ id: x.id, nome: x.nome, partido: x.partido }));
           const doGab = (await municipioDoGabinete(c.admin, c.tenantId, lista)).municipio?.id === m.id;
           const dados = await emendasDoMunicipio(c.admin, m, deps, doGab ? c.tenantId : null);
-          emendas = { dados, atualizado_em: new Date().toISOString(), atualizando: !dados.completo };
+          emendas = { dados, atualizado_em: new Date().toISOString(), atualizando: !dados.completo || dados.pix.atualizando };
           // Cada deputado ganha o quanto mandou para a cidade
-          const porId = new Map(dados.por_autor.map((a: any) => [a.id, a]));
-          (deputados.dados as any).lista = (deputados.dados as any).lista.map((x: any) => ({ ...x, emendas_cidade: porId.get(x.id) ? { empenhado: (porId.get(x.id) as any).empenhado, pago: (porId.get(x.id) as any).pago, n: (porId.get(x.id) as any).n } : null }));
+          const porId = new Map(dados.quem_mandou.filter((a: any) => a.id).map((a: any) => [a.id, a]));
+          (deputados.dados as any).lista = (deputados.dados as any).lista.map((x: any) => { const q: any = porId.get(x.id); return { ...x, emendas_cidade: q ? { empenhado: q.total, pago: q.pago, n: q.n, pix: q.pix, portal: q.portal } : null }; });
         } catch (e: any) { console.error("emendas painel:", e?.message); emendas = { dados: null, atualizado_em: null, atualizando: false, erro: "Portal indisponível agora" }; }
       }
       if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(testarTransferegov(c.admin).catch(() => {}));
@@ -582,6 +796,44 @@ Deno.serve(async (req: Request) => {
         catch (e: any) { console.error("emendas deputado:", e?.message); emendas = { erro: "O Portal da Transparência não respondeu agora." }; }
       }
       return json({ ...(r.dados as object), emendas, atualizado_em: r.atualizado_em });
+    }
+
+    if (body.acao === "parlamentares") {
+      const ibge = Number(body.ibge || 0);
+      const m = ibge ? lista.find((x) => x.id === ibge) : (await municipioDoGabinete(c.admin, c.tenantId, lista)).municipio;
+      if (!m) return json({ municipio: null, senadores: [] });
+      const r = await comCache(c.admin, `senado:${m.uf}`, 24 * HORA, () => senadoresDaUf(m.uf));
+      return json({ municipio: m, senadores: r.dados ?? [], erro: (r as any).erro });
+    }
+
+    if (body.acao === "senador") {
+      const id = Number(body.id);
+      const ufs = await comCache(c.admin, "senado:todos", 24 * HORA, async () => {
+        const d = await obter(`${SENADO}/senador/lista/atual.json`);
+        return ((d as any)?.ListaParlamentarEmExercicio?.Parlamentares?.Parlamentar ?? []).map((p: any) => p.IdentificacaoParlamentar?.UfParlamentar).filter(Boolean);
+      });
+      for (const uf of [...new Set((ufs.dados ?? []) as string[])]) {
+        const r = await comCache(c.admin, `senado:${uf}`, 24 * HORA, () => senadoresDaUf(uf));
+        const s = ((r.dados ?? []) as any[]).find((x) => x.id === id);
+        if (s) return json(s);
+      }
+      throw new Erro(404, "Senador não encontrado (só os em exercício).");
+    }
+
+    if (body.acao === "proposicoes_parlamentar") {
+      const casa = body.casa === "senado" ? "senado" : "camara";
+      const id = Number(body.id);
+      if (!id) throw new Erro(400, "Parlamentar inválido.");
+      return json(await proposicoesDoParlamentar(c.admin, casa, id, { tipo: body.tipo ? String(body.tipo).slice(0, 10) : undefined, ano: Number(body.ano) || undefined, texto: body.texto ? String(body.texto).slice(0, 80) : undefined, pagina: Number(body.pagina) || 1 }));
+    }
+
+    if (body.acao === "emendas_parlamentar") {
+      if (!temChavePortal()) throw new Erro(503, "A chave do Portal da Transparência não está configurada.");
+      const nome = String(body.nome || "").trim().slice(0, 80);
+      if (nome.length < 3) throw new Erro(400, "Diga o nome do parlamentar.");
+      const ibge = Number(body.ibge || 0);
+      const m = ibge ? lista.find((x) => x.id === ibge) ?? null : (await municipioDoGabinete(c.admin, c.tenantId, lista)).municipio;
+      return json(await emendasCompletas(c.admin, nome, m));
     }
 
     if (body.acao === "emendas_deputado") {
