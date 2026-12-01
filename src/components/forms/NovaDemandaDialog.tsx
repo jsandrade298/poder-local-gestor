@@ -29,7 +29,7 @@ interface NovaDemandaDialogProps {
   aberto?: boolean;
   onAbertoChange?: (aberto: boolean) => void;
   /** Abre já com o Jotinha conversando (e, opcionalmente, com o que ele já sabe). */
-  assistente?: { voz: boolean; valores?: Record<string, string>; relato?: string } | null;
+  assistente?: { voz: boolean; valores?: Record<string, string>; relato?: string; anexos?: File[] } | null;
 }
 
 const ORIGENS = [
@@ -395,8 +395,8 @@ export function NovaDemandaDialog({ trigger, abrirAoMontar, aberto, onAbertoChan
   };
 
   // ── Jotinha: preenche o formulário conversando ──────────────────
-  const atual = useRef({ formData, areas, usuarios, representantes, statusList, municipeNome: "" });
-  atual.current = { ...atual.current, formData, areas, usuarios, representantes, statusList };
+  const atual = useRef({ formData, areas, usuarios, representantes, statusList, municipeNome: "", nArquivos: 0, arquivos: [] as File[] });
+  atual.current = { ...atual.current, formData, areas, usuarios, representantes, statusList, nArquivos: files.length, arquivos: files };
 
   /** Destaca o campo (rola até ele e dá um brilho) enquanto o Jotinha preenche. */
   const destacar = (campo: string) => {
@@ -588,6 +588,7 @@ export function NovaDemandaDialog({ trigger, abrirAoMontar, aberto, onAbertoChan
         { campo: "prioridade", rotulo: "Prioridade", tipo: "opcao", opcoes: PRIORIDADES.map((p) => p.rotulo) },
         { campo: "data_prazo", rotulo: "Prazo de entrega", tipo: "data" },
         { campo: "origem", rotulo: "Origem (por onde chegou)", tipo: "opcao", opcoes: ORIGENS.map((o) => o.rotulo) },
+        { campo: "anexos", rotulo: "Anexos (fotos, PDFs, vídeos) — o sistema conta; nunca preencha", tipo: "anexo" },
         { campo: "observacoes", rotulo: "Observações", tipo: "texto_longo" },
       ];
     };
@@ -602,6 +603,7 @@ export function NovaDemandaDialog({ trigger, abrirAoMontar, aberto, onAbertoChan
         cep: f.cep, logradouro: f.logradouro, numero: f.numero, bairro: f.bairro, cidade: f.cidade, complemento: f.complemento,
         prioridade: PRIORIDADES.find((p) => p.valor === f.prioridade)?.rotulo || "",
         data_prazo: f.data_prazo, origem: ORIGENS.find((o) => o.valor === f.origem)?.rotulo || "", observacoes: f.observacoes.slice(0, 300),
+        anexos: atual.current.nArquivos ? `${atual.current.nArquivos} arquivo(s)` : "",
       };
     };
     return registrarFormulario({
@@ -618,6 +620,11 @@ export function NovaDemandaDialog({ trigger, abrirAoMontar, aberto, onAbertoChan
         return [];
       },
       global: doJotinha,
+      anexar: (novos: File[]) => {
+        atual.current.nArquivos += novos.length;
+        setFiles((p) => [...p, ...novos]);
+        document.querySelector('[data-jotinha-form] input[type="file"]')?.closest("div")?.scrollIntoView({ block: "center", behavior: "smooth" });
+      },
       // Formulário de uma página: passa o que já tem para o do Jotinha (que sobrevive à troca de tela)
       transferir: doJotinha ? undefined : async (voz: boolean) => {
         const v: Record<string, string> = { ...valoresJotinha(), descricao: atual.current.formData.descricao, observacoes: atual.current.formData.observacoes };
@@ -626,9 +633,10 @@ export function NovaDemandaDialog({ trigger, abrirAoMontar, aberto, onAbertoChan
           const { data } = await supabase.from("municipes").select("nome").eq("id", idMunicipe).maybeSingle();
           v.municipe = (data as any)?.nome || "";
         }
-        const valores = Object.fromEntries(Object.entries(v).filter(([, x]) => x && x !== "(já escolhido)"));
+        const valores = Object.fromEntries(Object.entries(v).filter(([k, x]) => x && x !== "(já escolhido)" && k !== "anexos"));
+        const anexos = [...atual.current.arquivos];
         setOpen(false);
-        window.setTimeout(() => abrirFormularioComJotinha("nova_demanda", { valores, voz }), 250);
+        window.setTimeout(() => abrirFormularioComJotinha("nova_demanda", { valores, voz, anexos }), 250);
       },
     });
   }, [registrado]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -639,6 +647,7 @@ export function NovaDemandaDialog({ trigger, abrirAoMontar, aberto, onAbertoChan
     if (!open || !assistente || iniciou.current) return;
     iniciou.current = true;
     const t = window.setTimeout(async () => {
+      if (assistente.anexos?.length) { atual.current.nArquivos += assistente.anexos.length; setFiles((p) => [...p, ...assistente.anexos!]); }
       if (assistente.valores && Object.keys(assistente.valores).length) await preencherDoJotinha(assistente.valores);
       iniciarAssistente({ voz: assistente.voz, relato: assistente.relato });
     }, 350);

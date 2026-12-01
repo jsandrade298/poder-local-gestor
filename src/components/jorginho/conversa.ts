@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { conversarComJorginho, ErroJorginho, type AcaoJorginho } from "@/hooks/useJorginho";
 import { abrirFormularioComJotinha } from "./formulario";
 import { executarAcao } from "./acoes";
+import { anexarNaDemanda, descreverArquivos, usarPendentes } from "./anexos";
 
 /**
  * A conversa com o Jotinha fora do painel: as mensagens e o envio ficam aqui,
@@ -17,6 +18,8 @@ export interface Mensagem {
   /** "rascunho": não muda nada (ex.: WhatsApp); a pessoa usa quando quiser */
   acoes?: { acao: AcaoJorginho; estado: "pendente" | "feita" | "cancelada" | "erro" | "rascunho"; resultado?: string; link?: string }[];
   respostas?: RespostaRapida[];
+  /** Arquivos que a pessoa mandou junto (só os nomes; os arquivos ficam no navegador) */
+  anexos?: string[];
 }
 interface Estado { mensagens: Mensagem[]; pensando: boolean }
 
@@ -30,6 +33,9 @@ let estado: Estado = { mensagens: [], pensando: false };
 let contexto: { tela?: string; protocolo?: string } = {};
 let qc: QueryClient | null = null;
 let nomeQuem: string | null = null;
+/** Arquivos mandados na conversa que ainda não foram para lugar nenhum (esperam o destino) */
+let arquivosSemDestino: File[] = [];
+const entregarArquivos = () => { const f = arquivosSemDestino; arquivosSemDestino = []; return f; };
 const ouvintes = new Set<() => void>();
 const chave = () => `jorginho-conversa:${uid}`;
 
@@ -59,22 +65,28 @@ export function useConversa() {
 }
 
 export const mudarMensagens = (f: (m: Mensagem[]) => Mensagem[]) => definir({ mensagens: f(estado.mensagens) });
-export const limparConversa = () => definir({ mensagens: [] });
+export const limparConversa = () => { arquivosSemDestino = []; definir({ mensagens: [] }); };
 
 /**
  * Manda uma mensagem ao Jotinha. `voz`: resposta curta, para ser falada.
  * Pedido de cadastro abre o formulário na hora (o que já contou vira a 1ª resposta).
  */
 export async function enviarNaConversa(pergunta: string, opcoes: { voz?: boolean } = {}): Promise<{ content: string; abriuFormulario: boolean } | null> {
-  const t = pergunta.trim();
-  if (!t || estado.pensando) return null;
-  const historico = [...estado.mensagens, { id: novoId(), role: "user" as const, content: t }];
+  if (estado.pensando) return null;
+  // Arquivos anexados no campo de mensagem vão junto (a IA só fica sabendo que existem)
+  const novos = usarPendentes();
+  arquivosSemDestino = [...arquivosSemDestino, ...novos];
+  const t = pergunta.trim() || (novos.length ? `Mandei ${descreverArquivos(novos)}.` : "");
+  if (!t) return null;
+  const etiqueta = novos.length ? `\n[Anexos enviados agora: ${descreverArquivos(novos)} — ${novos.map((f) => f.name).join(", ")}]` : "";
+  const historico = [...estado.mensagens, { id: novoId(), role: "user" as const, content: t + etiqueta, anexos: novos.length ? novos.map((f) => f.name) : undefined }];
   definir({ mensagens: historico });
 
   if (QUER_CADASTRAR.test(t) && !PERGUNTA.test(t)) {
-    const resposta = "Abri o formulário de nova demanda — vamos preencher juntos! 📝";
+    const anexos = entregarArquivos();
+    const resposta = `Abri o formulário de nova demanda${anexos.length ? `, já com ${descreverArquivos(anexos)} anexado${anexos.length > 1 ? "s" : ""}` : ""} — vamos preencher juntos! 📝`;
     definir({ mensagens: [...estado.mensagens, { id: novoId(), role: "assistant", content: resposta }] });
-    window.setTimeout(() => abrirFormularioComJotinha("nova_demanda", { relato: t, voz: opcoes.voz }), 300);
+    window.setTimeout(() => abrirFormularioComJotinha("nova_demanda", { relato: t, voz: opcoes.voz, anexos }), 300);
     return { content: resposta, abriuFormulario: true };
   }
 
@@ -93,7 +105,7 @@ export async function enviarNaConversa(pergunta: string, opcoes: { voz?: boolean
     if (navegar) window.dispatchEvent(new CustomEvent("jotinha:navegar", { detail: { link: navegar.link } }));
     definir({ mensagens: [...estado.mensagens, { id: novoId(), role: "assistant", content: r.resposta, acoes: outras.length ? outras.map((acao) => ({ acao, estado: acao.tipo === "whatsapp" ? "rascunho" as const : "pendente" as const })) : undefined }] });
     if (r.uso) qc?.setQueryData(["jorginho-status"], (s: any) => (s ? { ...s, usadasHoje: r.uso!.hoje } : s));
-    if (abrir) window.setTimeout(() => abrirFormularioComJotinha("nova_demanda", { valores: abrir.valores, voz: opcoes.voz }), 300);
+    if (abrir) { const anexos = entregarArquivos(); window.setTimeout(() => abrirFormularioComJotinha("nova_demanda", { valores: abrir.valores, voz: opcoes.voz, anexos }), 300); }
     return { content: r.resposta, abriuFormulario: !!abrir };
   } catch (e: any) {
     const codigo = e instanceof ErroJorginho ? e.codigo : undefined;
@@ -136,6 +148,12 @@ export async function confirmarAcao(msgId: string, i: number, sim: boolean): Pro
   if (!sim) { atualizar("cancelada", "Deixei pra lá 👍"); return { ok: true, mensagem: "Deixei pra lá." }; }
   try {
     const r = await executarAcao(alvo.acao, { uid, nome: nomeQuem });
+    // Atividade numa demanda: os arquivos que a pessoa mandou vão para os anexos dessa demanda
+    if (alvo.acao.tipo === "comentar" && arquivosSemDestino.length) {
+      const arquivos = entregarArquivos();
+      try { await anexarNaDemanda(alvo.acao.demandaId, arquivos, uid); r.mensagem = r.mensagem.replace(/\s*✅$/, "") + ` e ${descreverArquivos(arquivos)} anexado${arquivos.length > 1 ? "s" : ""} na demanda ✅`; }
+      catch (e: any) { arquivosSemDestino = [...arquivos, ...arquivosSemDestino]; r.mensagem += ` (mas ${e?.message || "os anexos não subiram"})`; }
+    }
     atualizar("feita", r.mensagem, r.link);
     ["demandas", "inicio-minhas-tarefas", "kanban-board-cards", "kanban-boards", "quadro-extras", "board-card-checklist", "board-card-counts", "inicio-minhas-demandas",
       "municipes", "google-agenda-eventos", "pedidos-agenda", "demanda-atividades", "municipe-atividades"].forEach((k) => qc?.invalidateQueries({ queryKey: [k] }));

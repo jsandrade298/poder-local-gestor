@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { BellOff, Check, Copy, EyeOff, Laugh, Loader2, MessageCircle, MoreVertical, Move, Phone, Send, Sparkles, SquarePen, Volume2, X } from "lucide-react";
+import { BellOff, Check, Copy, EyeOff, Paperclip, Laugh, Loader2, MessageCircle, MoreVertical, Move, Phone, Send, Sparkles, SquarePen, Volume2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,7 @@ import { descreverAcao, linkWhatsApp } from "./acoes";
 import { FAIXA, SeloJotinha, SUPERFICIE } from "./ui";
 import { Chamada, PilulaLigacao } from "./Chamada";
 import { podeOuvir } from "./voz";
+import { adicionarPendentes, filtrarArquivos, removerPendente, TIPOS_ACEITOS, useAnexosPendentes } from "./anexos";
 import { confirmarAcao, definirContextoConversa, enviarNaConversa, limparConversa, mudarMensagens, useConversa, usarConversaDe, usarResposta, type Mensagem } from "./conversa";
 import {
   alternarMudo, encerrarAssistente, estadoLigacao, expandirLigacao, ligarParaJotinha, minimizarLigacao, responderAssistente, tocarMicrofone, useAssistente,
@@ -126,7 +127,7 @@ export function Jotinha() {
   const [expressao, setExpressao] = useState<Expressao>("normal");
   const [arrastando, setArrastando] = useState<{ x: number; y: number } | null>(null);
   /** Formulário que o Jotinha abriu para preencher junto (a chave recria o diálogo a cada pedido) */
-  const [formJotinha, setFormJotinha] = useState<{ chave: number; assistente: { voz: boolean; valores?: Record<string, string>; relato?: string } } | null>(null);
+  const [formJotinha, setFormJotinha] = useState<{ chave: number; assistente: { voz: boolean; valores?: Record<string, string>; relato?: string; anexos?: File[] } } | null>(null);
   const formAbertoRef = useRef(formJotinha); formAbertoRef.current = formJotinha;
   const ultimaFala = useRef(0);
   const nomeAtual = useRef(primeiro);
@@ -297,7 +298,7 @@ export function Jotinha() {
       const d = (e as CustomEvent).detail || {};
       if (d.formulario !== "nova_demanda") return;
       setAberto(false);
-      setFormJotinha({ chave: Date.now(), assistente: { voz: d.voz ?? podeOuvir(), valores: d.valores, relato: d.relato } });
+      setFormJotinha({ chave: Date.now(), assistente: { voz: d.voz ?? podeOuvir(), valores: d.valores, relato: d.relato, anexos: d.anexos } });
     };
     window.addEventListener("jotinha:abrir-formulario", abrirFormulario);
     // Demanda salva: comemora e pergunta se quer uma tarefa vinculada (só cria se a pessoa quiser).
@@ -521,11 +522,20 @@ function Conversa({ uid, nome, contexto, perguntaInicial, onPerguntaUsada, injet
   const [texto, setTexto] = useState("");
   const fim = useRef<HTMLDivElement>(null);
   const entrada = useRef<HTMLTextAreaElement>(null);
+  const seletor = useRef<HTMLInputElement>(null);
+  const pendentes = useAnexosPendentes();
+  const escolherArquivos = (lista: FileList | null) => {
+    const { ok, recusados } = filtrarArquivos(lista);
+    adicionarPendentes(ok);
+    if (recusados) toast.error(`${recusados} arquivo(s) ignorado(s): só fotos, PDFs e vídeos de até 50 MB.`);
+    if (seletor.current) seletor.current.value = "";
+    entrada.current?.focus();
+  };
 
   useEffect(() => { fim.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [msgs, pensando]);
   useEffect(() => { const t = window.setTimeout(() => entrada.current?.focus(), 250); return () => window.clearTimeout(t); }, []);
 
-  const enviar = (t: string) => { if (!t.trim()) return; setTexto(""); enviarNaConversa(t); };
+  const enviar = (t: string) => { if (!t.trim() && !pendentes.length) return; setTexto(""); enviarNaConversa(t); };
 
   useEffect(() => {
     if (!injetar) return;
@@ -570,7 +580,12 @@ function Conversa({ uid, nome, contexto, perguntaInicial, onPerguntaUsada, injet
           <div key={m.id} className={cn("flex", m.role === "user" ? "justify-end" : "justify-start gap-2")}>
             {m.role === "assistant" && <JorginhoAvatar className="mt-0.5 h-9 w-8 shrink-0" expressao={m.erro ? "erro" : "normal"} parado />}
             <div className={cn("max-w-[85%] space-y-2 text-sm", m.role === "user" ? "rounded-2xl rounded-br-sm bg-primary px-3.5 py-2 text-primary-foreground" : "min-w-0")}>
-              {m.role === "user" ? <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{m.content}</p> : (
+              {m.role === "user" ? (
+                <>
+                  <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{m.content.replace(/\n\[Anexos enviados agora:[^\]]*\]$/, "")}</p>
+                  {m.anexos?.length ? <p className="mt-1 flex flex-wrap gap-1">{m.anexos.map((a) => <span key={a} className="inline-flex max-w-full items-center gap-1 rounded bg-primary-foreground/15 px-1.5 py-0.5 text-[11px]"><Paperclip className="h-3 w-3 shrink-0" /><span className="truncate">{a}</span></span>)}</p> : null}
+                </>
+              ) : (
                 <div className={cn("rounded-2xl rounded-tl-sm px-3.5 py-2.5", m.erro ? "border border-amber-300/60 bg-amber-50 dark:bg-amber-950/30" : "bg-muted/60")}>
                   <TextoJorginho texto={m.content} onLink={onNavegar} />
                 </div>
@@ -615,16 +630,32 @@ function Conversa({ uid, nome, contexto, perguntaInicial, onPerguntaUsada, injet
         <div ref={fim} />
       </div>
       <form className="border-t bg-card p-3" onSubmit={(e) => { e.preventDefault(); enviar(texto); }}>
+        {pendentes.length > 0 && (
+          <div className="mb-2 flex flex-wrap gap-1.5" aria-label="Anexos para enviar">
+            {pendentes.map((f, i) => (
+              <span key={`${f.name}-${i}`} className="inline-flex max-w-[220px] items-center gap-1 rounded-full border bg-muted/50 py-0.5 pl-2 pr-1 text-[11px]">
+                <Paperclip className="h-3 w-3 shrink-0 text-muted-foreground" /><span className="truncate">{f.name}</span>
+                <button type="button" onClick={() => removerPendente(i)} className="grid h-4 w-4 place-items-center rounded-full hover:bg-muted" aria-label={`Tirar ${f.name}`}><X className="h-3 w-3" /></button>
+              </span>
+            ))}
+          </div>
+        )}
         <div className="flex items-end gap-2">
+          <input ref={seletor} type="file" multiple accept={TIPOS_ACEITOS} className="hidden" onChange={(e) => escolherArquivos(e.target.files)} />
+          <Button type="button" size="icon" variant="ghost" className="h-10 w-9 shrink-0 text-muted-foreground" onClick={() => seletor.current?.click()} disabled={pensando}
+            aria-label="Anexar foto ou documento" title="Anexar foto ou documento (vai para a demanda)">
+            <Paperclip className="h-4 w-4" />
+          </Button>
           <Textarea ref={entrada} value={texto} onChange={(e) => setTexto(e.target.value)} rows={1} placeholder="Pergunte ou peça algo ao Jotinha…"
+            onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); escolherArquivos(e.clipboardData.files); } }}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); enviar(texto); } }}
             className="max-h-32 min-h-[40px] resize-none text-sm" aria-label="Mensagem para o Jotinha" />
-          {podeOuvir() && !texto.trim() ? (
+          {podeOuvir() && !texto.trim() && !pendentes.length ? (
             <Button type="button" size="icon" variant="outline" className="h-10 w-10 shrink-0" onClick={() => ligarParaJotinha()} disabled={pensando} aria-label="Falar por voz" title="Falar por voz (como numa ligação)">
               <Phone className="h-4 w-4" />
             </Button>
           ) : (
-            <Button type="submit" size="icon" className="h-10 w-10 shrink-0" disabled={!texto.trim() || pensando} aria-label="Enviar">
+            <Button type="submit" size="icon" className="h-10 w-10 shrink-0" disabled={(!texto.trim() && !pendentes.length) || pensando} aria-label="Enviar">
               {pensando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
             </Button>
           )}

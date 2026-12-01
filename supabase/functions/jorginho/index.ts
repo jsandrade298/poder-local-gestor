@@ -773,6 +773,7 @@ REGRAS
 9. Para CADASTRAR uma demanda nova, chame abrir_formulario_demanda (abre o formulário e vocês preenchem juntos, conversando). Passe o que a pessoa já contou; não colete os campos aqui no chat. O título é uma manchete curta, nunca o relato.
 10. Análises: traga o número principal, compare com o período anterior quando fizer sentido (chame numeros_do_periodo duas vezes), aponte o que chama atenção (área, bairro, atraso, pessoa sobrecarregada) e termine com uma ação concreta. Para "este mês", "semana passada" etc., calcule as datas a partir de hoje.
 11. Humor: você é simpático, mas aqui o foco é ajudar. Piada só se pedirem.
+12. ANEXOS: quando a mensagem trouxer "[Anexos enviados agora: …]", a pessoa mandou fotos/PDFs/vídeos (você não vê o conteúdo, só os nomes). Só DEMANDAS guardam anexos: (a) para uma demanda nova, chame abrir_formulario_demanda (os arquivos entram no formulário); (b) para uma demanda que já existe, use propor_comentario (tipo "atualizacao", dizendo no texto o que é o anexo) — ao confirmar, o sistema anexa os arquivos na demanda. Se não estiver claro para onde vão, pergunte. Prontuário de munícipe e cartões dos Quadros não aceitam anexos: diga isso e ofereça anexar na demanda relacionada.
 ${GUIA_DO_APP}`;
   return base + (contexto?.voz ? `
 MODO LIGAÇÃO: a conversa é por VOZ, como num telefonema; a sua resposta será lida em voz alta.
@@ -909,11 +910,11 @@ Regras: piada INÉDITA e original (nada de piada pronta famosa); nada de políti
 
 // ── Preenchimento conversado de um formulário ────────────────────────
 
-const TIPOS_CAMPO = ["texto", "texto_longo", "opcao", "data", "municipe", "cep"];
+const TIPOS_CAMPO = ["texto", "texto_longo", "opcao", "data", "municipe", "cep", "anexo"];
 
 // Ordem em que o Jotinha pergunta — e a pergunta de cada campo (o SISTEMA escolhe a próxima,
 // para nunca perguntar o que já tem). Prioridade e status já vêm preenchidos por padrão.
-const ORDEM_PERGUNTAS = ["descricao", "municipe", "logradouro", "bairro", "area", "responsavel", "data_prazo"];
+const ORDEM_PERGUNTAS = ["descricao", "municipe", "logradouro", "bairro", "area", "responsavel", "data_prazo", "anexos"];
 const PERGUNTAS: Record<string, string[]> = {
   descricao: ["Me conta: o que está acontecendo?", "Qual é o problema?"],
   municipe: ["E quem fez o pedido?", "Quem pediu, qual o nome da pessoa?"],
@@ -921,6 +922,7 @@ const PERGUNTAS: Record<string, string[]> = {
   bairro: ["Em qual bairro?", "E o bairro?"],
   area: ["Isso fica com qual área do gabinete?"],
   data_prazo: ["Tem algum prazo para resolver?", "Tem prazo pra isso?"],
+  anexos: ["Tem alguma foto ou documento para anexar? Se tiver, toque no clipe aqui em cima. Se não, é só dizer que não tem.", "Quer anexar uma foto ou um documento? Toque no clipe ali em cima, ou diga que não precisa."],
   responsavel: ["Quem da equipe vai cuidar disso? Se for você, é só dizer eu.", "Quem vai ficar responsável pela demanda? Pode ser você ou alguém da equipe."],
 };
 const umaDe = (xs: string[]) => xs[Math.floor(Math.random() * xs.length)];
@@ -944,6 +946,7 @@ function resumoParaSalvar(v: Record<string, string>) {
     v.area && `área ${v.area}`,
     v.responsavel && (normalizar(v.responsavel) === "eu" ? "com você de responsável" : `com ${primeiroNome(v.responsavel)} de responsável`),
     v.data_prazo && /^\d{4}-\d{2}-\d{2}$/.test(v.data_prazo) && `prazo ${new Date(v.data_prazo + "T12:00:00").toLocaleDateString("pt-BR", { day: "numeric", month: "long" })}`,
+    v.anexos && `com ${v.anexos.replace("arquivo(s)", Number.parseInt(v.anexos) > 1 ? "anexos" : "anexo")}`,
   ].filter(Boolean);
   return partes.length ? `Resumindo: ${partes.join(", ")}. Posso salvar?` : "Posso salvar?";
 }
@@ -987,6 +990,7 @@ SUA TAREFA A CADA MENSAGEM DA PESSOA
    - "municipe": o nome como a pessoa falou (o sistema procura no cadastro). Se o sistema escolheu entre homônimos, repita o nome completo escolhido.
    - "municipe_novo": SÓ se o sistema avisou que não achou o munícipe e a pessoa confirmou que é alguém novo — o nome completo dele.
    - "responsavel": só quando a pessoa disser quem cuida (não chute): um nome da equipe; se for quem está falando ("sou eu", "comigo", "eu mesmo"), preencha exatamente "eu". Se ela disser que não tem ou que define depois, coloque "responsavel" em "pulados".
+   - "anexos": NUNCA preencha (o sistema conta os arquivos). Se a pessoa disser que não tem ou não precisa de anexo, coloque "anexos" em "pulados". Se ela disser que anexou, confirme na "confirmacao" ("Recebi a foto.").
    - Para corrigir algo, preencha o campo de novo.
 2. "confirmacao": UMA frase curta, calorosa e natural, dizendo o que você anotou (ex.: "Anotei o poste apagado na Rua das Flores."). Vazia se não anotou nada. NÃO faça a próxima pergunta: o sistema faz.
    Não resuma o formulário inteiro nem pergunte se pode salvar: o sistema faz isso.
@@ -1014,7 +1018,7 @@ Responda APENAS com um objeto JSON:
   const preencher: Record<string, string> = {};
   if (obj.preencher && typeof obj.preencher === "object") {
     for (const [k, v] of Object.entries(obj.preencher)) {
-      if (!nomes.has(k) || v === null || v === undefined) continue;
+      if (!nomes.has(k) || k === "anexos" || v === null || v === undefined) continue;
       const s = String(v).trim();
       if (s && s !== "-") preencher[k] = s.slice(0, 4000);
     }
