@@ -73,6 +73,7 @@ export function descreverAcao(a: AcaoJorginho) {
     case "criar_compromisso": return { titulo: `Marcar na ${a.agenda === "mandato" ? "agenda do mandato" : "sua agenda"}`, detalhe: [a.titulo, quandoCurto(a.inicio), a.local].filter(Boolean).join(" · ") };
     case "navegar": return { titulo: `Abrir ${a.rotulo}`, detalhe: a.link };
     case "abrir_formulario": return { titulo: "Abrir nova demanda", detalhe: "" };
+    case "opcoes": return { titulo: "Escolha", detalhe: a.opcoes.map((o) => o.rotulo).join(" · ") };
   }
 }
 
@@ -95,6 +96,7 @@ export function falaDaAcao(a: AcaoJorginho): string {
     case "criar_compromisso": return `marcar "${a.titulo}" na ${a.agenda === "mandato" ? "agenda do mandato" : "sua agenda"}, ${quandoFalado(a.inicio)}`;
     case "navegar": return `abrir ${a.rotulo}`;
     case "abrir_formulario": return "abrir o formulário de nova demanda";
+    case "opcoes": return `escolher entre ${a.opcoes.map((o) => o.rotulo).join(", ")}`;
   }
 }
 
@@ -249,5 +251,7 @@ export async function executarAcao(a: AcaoJorginho, quem: { uid: string; nome?: 
       return { mensagem: `Abri ${a.rotulo}.`, link: a.link };
     case "abrir_formulario":
       return { mensagem: "Abri o formulário." };
+    case "opcoes":
+      return { mensagem: "" };
   }
 }

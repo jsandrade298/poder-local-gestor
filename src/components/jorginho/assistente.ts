@@ -83,7 +83,7 @@ function esperarResposta(g: number) {
     if (g !== geracao || estado.fase !== "ouvindo") return;
     // "No próprio computador" só quando o áudio não vai para o servidor
     definir({ noAparelho: ondeOuve() === "aparelho" && !transcreveNoServidor() });
-    const e = ouvir((t) => { if (g === geracao) definir({ ouvido: t }); });
+    const e = ouvir((t) => { if (g === geracao) definir({ ouvido: t }); }, () => { if (g === geracao) definir({ fase: "pensando" }); });
     escuta = e;
     e.resultado.then((t) => {
       if (g !== geracao || escuta !== e) return;

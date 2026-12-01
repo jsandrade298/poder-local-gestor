@@ -218,7 +218,9 @@ type Acao =
   | { tipo: "mudar_responsavel"; demandas: Demandinha[]; pessoaId: string; pessoaNome: string }
   | { tipo: "mudar_prazo"; demandaId: string; protocolo: string; titulo: string; prazo: string }
   | { tipo: "comentar"; demandaId: string; protocolo: string; titulo: string; texto: string; atividade?: string; tituloAtividade?: string | null; quando?: string | null; propositura?: string | null; statusPropositura?: string | null; linkPropositura?: string | null }
-  | { tipo: "abrir_formulario"; formulario: "nova_demanda"; valores: Record<string, string> };
+  | { tipo: "abrir_formulario"; formulario: "nova_demanda"; valores: Record<string, string> }
+  /** Botões de resposta rápida (ex.: escolher entre homônimos); não muda nada */
+  | { tipo: "opcoes"; opcoes: { rotulo: string; enviar: string }[] };
 
 async function demandaPorProtocolo(c: Contexto, protocolo: string) {
   const p = String(protocolo || "").replace(/^#/, "").trim();
@@ -226,18 +228,72 @@ async function demandaPorProtocolo(c: Contexto, protocolo: string) {
   return data as null | { id: string; protocolo: string; titulo: string };
 }
 
-/** Acha UM munícipe pelo nome; com homônimos, devolve a lista (nome + bairro) para a pessoa escolher. */
-async function municipeUnico(c: Contexto, nome: string): Promise<{ municipe: { id: string; nome: string; bairro: string | null } } | { lista: { nome: string; bairro: string | null }[] } | { erro: string }> {
+// Nomes parecidos ("Ruan Silva" × "Juan Silva"); cópia de src/lib/nomesParecidos.ts
+const chaveNome = (t: string) => normalizar(t).replace(/[^a-z ]/g, " ").replace(/ph/g, "f").replace(/th/g, "t").replace(/y/g, "i").replace(/w/g, "v").replace(/k/g, "c")
+  .replace(/\bh/g, "").replace(/z\b/g, "s").replace(/([a-z])\1+/g, "$1").replace(/\s+/g, " ").trim();
+function distanciaTexto(a: string, b: string) {
+  if (!a.length) return b.length; if (!b.length) return a.length;
+  let ant = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(ant[j] + 1, cur[j - 1] + 1, ant[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    ant = cur;
+  }
+  return ant[b.length];
+}
+function semelhancaNome(dito: string, cadastrado: string) {
+  const sem = (x: string) => chaveNome(x).split(" ").filter((w) => w && !["da", "de", "do", "das", "dos", "e"].includes(w));
+  const pa = sem(dito), pb = sem(cadastrado);
+  if (!pa.length || !pb.length) return 0;
+  if (pa.join(" ") === pb.join(" ")) return 1;
+  const sim = (w: string, v: string) => 1 - distanciaTexto(w, v) / Math.max(w.length, v.length);
+  const media = pa.map((w) => Math.max(...pb.map((v) => sim(w, v)))).reduce((x, y) => x + y, 0) / pa.length;
+  return media * 0.75 + sim(pa[0], pb[0]) * 0.25;
+}
+
+type Candidato = { id: string; nome: string; bairro: string | null; demandas?: number; ultima?: string | null };
+/** Para a pessoa saber quem é quem: bairro, quantas demandas e a última (sem contato). */
+async function detalharCandidatos(c: Contexto, lista: Candidato[]) {
+  return Promise.all(lista.map(async (m) => {
+    const { data, count } = await c.sb.from("demandas").select("titulo", { count: "exact" }).eq("municipe_id", m.id).order("created_at", { ascending: false }).limit(1);
+    return { ...m, demandas: count ?? 0, ultima: (data?.[0] as any)?.titulo ?? null };
+  }));
+}
+
+/**
+ * Acha UM munícipe pelo nome. Com homônimos, devolve a lista (bairro, nº de
+ * demandas e a última) para a pessoa escolher; sem ninguém com esse nome,
+ * procura nomes parecidos (a voz pode ter trocado uma letra).
+ */
+async function municipeUnico(c: Contexto, nome: string): Promise<{ municipe: Candidato } | { lista: Candidato[]; parecidos?: boolean } | { erro: string }> {
   const n = String(nome || "").trim();
   if (n.length < 2) return { erro: "Diga o nome do munícipe." };
+  const palavras = normalizar(n).replace(/[%_,()"\\]/g, " ").split(/\s+/).filter(Boolean);
   let q = c.sb.from("municipes").select("id, nome, bairro");
-  for (const p of normalizar(n).replace(/[%_,()"\\]/g, " ").split(/\s+/).filter(Boolean)) q = q.ilike("busca", `%${p}%`);
-  const { data } = await q.order("nome").limit(6);
-  const lista = (data ?? []) as { id: string; nome: string; bairro: string | null }[];
-  if (!lista.length) return { erro: `Não achei "${n}" no cadastro de munícipes.` };
+  for (const p of palavras) q = q.ilike("busca", `%${p}%`);
+  const { data } = await q.order("nome").limit(8);
+  const lista = (data ?? []) as Candidato[];
   const exatos = lista.filter((m) => normalizar(m.nome) === normalizar(n));
   if (lista.length === 1 || exatos.length === 1) return { municipe: lista.length === 1 ? lista[0] : exatos[0] };
-  return { lista: lista.map((m) => ({ nome: m.nome, bairro: m.bairro })) };
+  if (lista.length) return { lista: await detalharCandidatos(c, lista.slice(0, 6)) };
+  // Ninguém com esse nome: nomes parecidos, buscando por qualquer pedaço (ex.: o sobrenome)
+  const pedacos = [...new Set(palavras.filter((w) => w.length >= 3 && !["das", "dos"].includes(w)))].slice(0, 4);
+  if (!pedacos.length) return { erro: `Não achei "${n}" no cadastro de munícipes.` };
+  const { data: d2 } = await c.sb.from("municipes").select("id, nome, bairro").or(pedacos.map((p) => `busca.ilike.%${p}%`).join(",")).limit(300);
+  const parecidos = ((d2 ?? []) as Candidato[]).map((m) => ({ m, s: semelhancaNome(n, m.nome) })).filter((x) => x.s >= 0.72).sort((a, b) => b.s - a.s).slice(0, 5).map((x) => x.m);
+  if (!parecidos.length) return { erro: `Não achei "${n}" no cadastro de munícipes, nem nome parecido.` };
+  return { lista: await detalharCandidatos(c, parecidos), parecidos: true };
+}
+
+/** Homônimos viram botões na conversa ("É Juan Silva, do Centro") e a IA recebe a lista para perguntar. */
+function oferecerCandidatos(acoes: Acao[], r: { lista: Candidato[]; parecidos?: boolean }, pedido: string) {
+  acoes.push({ tipo: "opcoes", opcoes: r.lista.slice(0, 5).map((m) => ({ rotulo: `${m.nome}${m.bairro ? ` · ${m.bairro}` : ""}`, enviar: `${pedido}: é ${m.nome}${m.bairro ? `, do bairro ${m.bairro}` : ""}.` })) });
+  return {
+    [r.parecidos ? "nomes_parecidos" : "homonimos"]: r.lista.map((m) => ({ nome: m.nome, bairro: m.bairro, demandas: m.demandas, ultima_demanda: m.ultima })),
+    obs: r.parecidos
+      ? "Ninguém com esse nome exato; estes são parecidos (a voz pode ter trocado letras). Pergunte se é algum deles (os botões já aparecem na tela) ou se é alguém novo."
+      : "Há mais de um com esse nome. Pergunte qual (pelo bairro ou pela última demanda); os botões já aparecem na tela.",
+  };
 }
 
 /** Chama a função google-agenda com o login de quem pergunta (as mesmas regras da tela Agenda). */
@@ -495,6 +551,11 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
         const { count } = await c.sb.from("demandas").select("id", { count: "exact", head: true }).eq("municipe_id", m.id);
         return { nome: m.nome, bairro: m.bairro || null, demandas: count ?? 0, link: `/municipes?q=${encodeURIComponent(m.nome)}` };
       }));
+      if (!lista.length) {
+        const r = await municipeUnico(c, nome);
+        if ("lista" in r) return oferecerCandidatos(acoes, r, "Fala do munícipe");
+        if ("municipe" in r) return { encontrados: [{ nome: r.municipe.nome, bairro: r.municipe.bairro }] };
+      }
       return { encontrados: lista };
     }
     case "tarefas_do_quadro": {
@@ -595,7 +656,7 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
     }
     case "ver_municipe": {
       const r = await municipeUnico(c, a.nome);
-      if ("lista" in r) return { homonimos: r.lista, obs: "Pergunte qual deles (pelo bairro)." };
+      if ("lista" in r) return oferecerCandidatos(acoes, r, "Abre o prontuário");
       if ("erro" in r) return r;
       const m = r.municipe;
       const [dm, at, ex] = await Promise.all([
@@ -613,7 +674,7 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
     }
     case "propor_registro_prontuario": {
       const r = await municipeUnico(c, a.municipe);
-      if ("lista" in r) return { homonimos: r.lista, obs: "Pergunte qual deles antes de registrar." };
+      if ("lista" in r) return oferecerCandidatos(acoes, r, "O registro é para outra pessoa");
       if ("erro" in r) return r;
       const tipo = ["anotacao", "ligacao", "reuniao", "visita", "whatsapp", "email", "atendimento", "evento"].includes(a.tipo) ? a.tipo : "anotacao";
       const texto = String(a.texto || "").slice(0, 3000);
@@ -707,7 +768,7 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
         link = linkDemanda(d.protocolo); rotulo = `a demanda ${d.titulo}`;
       } else if (a.municipe) {
         const r = await municipeUnico(c, a.municipe);
-        if ("lista" in r) return { homonimos: r.lista, obs: "Pergunte qual deles." };
+        if ("lista" in r) return oferecerCandidatos(acoes, r, "Abre o prontuário");
         if ("erro" in r) return r;
         link = `/municipes?abrir=${r.municipe.id}&aba=prontuario`; rotulo = `o prontuário de ${primeiroNome(r.municipe.nome)}`;
       } else if (a.quadro) {

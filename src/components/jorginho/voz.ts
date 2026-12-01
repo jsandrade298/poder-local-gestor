@@ -183,7 +183,7 @@ export interface Escuta { resultado: Promise<string>; parar: () => void }
  * pessoa falar (ou 9 s sem ouvir nada). `aoParcial` recebe o texto ao vivo.
  * Erros: "sem_permissao", "sem_microfone", "rede", "sem_reconhecimento".
  */
-export function ouvir(aoParcial?: (texto: string) => void): Escuta {
+export function ouvir(aoParcial?: (texto: string) => void, aoTerminarDeOuvir?: () => void): Escuta {
   const C = Reconhecimento();
   if (!C) return { resultado: Promise.reject(new Error("sem_reconhecimento")), parar: () => {} };
   let atual: any = null;
@@ -236,7 +236,12 @@ export function ouvir(aoParcial?: (texto: string) => void): Escuta {
   });
   // Com o servidor: quando houve fala, vale a transcrição dele (melhor com nomes)
   const resultado = doNavegador.then(
-    (t) => { if (!gravacao) return t; if (!t) { gravacao.cancelar(); return t; } return melhorarComServidor(gravacao, t); },
+    (t) => {
+      if (!gravacao) return t;
+      if (!t) { gravacao.cancelar(); return t; }
+      aoTerminarDeOuvir?.(); // a pessoa já parou de falar; agora é a transcrição no servidor
+      return melhorarComServidor(gravacao, t);
+    },
     (e) => { gravacao?.cancelar(); throw e; },
   );
   inicio = window.setTimeout(parar, 9000);

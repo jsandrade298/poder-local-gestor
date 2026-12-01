@@ -24,7 +24,9 @@ export type AcaoJorginho =
   | { tipo: "mudar_prazo"; demandaId: string; protocolo: string; titulo: string; prazo: string }
   | { tipo: "comentar"; demandaId: string; protocolo: string; titulo: string; texto: string; atividade?: string; tituloAtividade?: string | null; quando?: string | null; propositura?: string | null; statusPropositura?: string | null; linkPropositura?: string | null }
   /** Abre o formulário na tela e o Jotinha preenche junto (não salva nada sozinho) */
-  | { tipo: "abrir_formulario"; formulario: "nova_demanda"; valores?: Record<string, string> };
+  | { tipo: "abrir_formulario"; formulario: "nova_demanda"; valores?: Record<string, string> }
+  /** Botões de resposta rápida (ex.: escolher entre homônimos); não muda nada */
+  | { tipo: "opcoes"; opcoes: { rotulo: string; enviar: string }[] };
 
 export interface RespostaConversa { resposta: string; acoes: AcaoJorginho[]; uso?: { hoje: number; limite: number }; modelo?: string }
 

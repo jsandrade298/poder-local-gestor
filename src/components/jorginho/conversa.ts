@@ -12,7 +12,7 @@ import { anexarNaDemanda, descreverArquivos, usarPendentes } from "./anexos";
  */
 
 /** Resposta rápida (botão) embaixo de uma mensagem: manda `enviar` ao Jotinha, ou só responde `local` (sem gastar IA). */
-export interface RespostaRapida { rotulo: string; enviar?: string; local?: string }
+export interface RespostaRapida { rotulo: string; enviar?: string; local?: string; destaque?: boolean }
 export interface Mensagem {
   id: string; role: "user" | "assistant"; content: string; erro?: boolean;
   /** "rascunho": não muda nada (ex.: WhatsApp); a pessoa usa quando quiser */
@@ -99,11 +99,14 @@ export async function enviarNaConversa(pergunta: string, opcoes: { voz?: boolean
     // "Abrir formulário" e "abrir tela" não mudam nada: executam na hora. As outras esperam a confirmação.
     const abrir = r.acoes?.find((a) => a.tipo === "abrir_formulario") as Extract<AcaoJorginho, { tipo: "abrir_formulario" }> | undefined;
     const navegar = r.acoes?.find((a) => a.tipo === "navegar") as Extract<AcaoJorginho, { tipo: "navegar" }> | undefined;
-    const outras = (r.acoes ?? []).filter((a) => a.tipo !== "abrir_formulario" && a.tipo !== "navegar")
+    // Botões de escolha (homônimos etc.) viram respostas rápidas embaixo da mensagem
+    const escolhas = (r.acoes ?? []).flatMap((a) => (a.tipo === "opcoes" ? a.opcoes : []));
+    const outras = (r.acoes ?? []).filter((a) => a.tipo !== "abrir_formulario" && a.tipo !== "navegar" && a.tipo !== "opcoes")
       // Responsável é quem está falando: "com você de responsável", não o próprio nome
       .map((a) => (a.tipo === "criar_tarefa" && a.responsavelId && a.responsavelId === uid ? { ...a, responsavelNome: "você" } : a));
     if (navegar) window.dispatchEvent(new CustomEvent("jotinha:navegar", { detail: { link: navegar.link } }));
-    definir({ mensagens: [...estado.mensagens, { id: novoId(), role: "assistant", content: r.resposta, acoes: outras.length ? outras.map((acao) => ({ acao, estado: acao.tipo === "whatsapp" ? "rascunho" as const : "pendente" as const })) : undefined }] });
+    definir({ mensagens: [...estado.mensagens, { id: novoId(), role: "assistant", content: r.resposta, acoes: outras.length ? outras.map((acao) => ({ acao, estado: acao.tipo === "whatsapp" ? "rascunho" as const : "pendente" as const })) : undefined,
+      respostas: escolhas.length ? escolhas.slice(0, 6).map((o) => ({ rotulo: o.rotulo, enviar: o.enviar })) : undefined }] });
     if (r.uso) qc?.setQueryData(["jorginho-status"], (s: any) => (s ? { ...s, usadasHoje: r.uso!.hoje } : s));
     if (abrir) { const anexos = entregarArquivos(); window.setTimeout(() => abrirFormularioComJotinha("nova_demanda", { valores: abrir.valores, voz: opcoes.voz, anexos }), 300); }
     return { content: r.resposta, abriuFormulario: !!abrir };
@@ -120,7 +123,7 @@ export async function enviarNaConversa(pergunta: string, opcoes: { voz?: boolean
 /** Depois de cadastrar uma demanda: o Jotinha só cria a tarefa se a pessoa quiser. */
 export const pedidoDeTarefa = (protocolo: string) => `Sim, quero criar uma tarefa nos Quadros vinculada à demanda #${protocolo}.`;
 const perguntasTarefa = (protocolo: string): RespostaRapida[] => [
-  { rotulo: "Sim, criar tarefa", enviar: pedidoDeTarefa(protocolo) },
+  { rotulo: "Sim, criar tarefa", enviar: pedidoDeTarefa(protocolo), destaque: true },
   { rotulo: "Agora não", local: "Beleza! Se precisar, é só pedir. 👍" },
 ];
 

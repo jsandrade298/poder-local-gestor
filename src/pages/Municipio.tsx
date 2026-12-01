@@ -161,6 +161,15 @@ export default function MunicipioPage() {
         </div>
       </div>
 
+      {(painel.isLoading || (p?.atualizando?.length ?? 0) > 0) && (
+        <div className="flex items-center gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-sm" role="status" aria-live="polite">
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" />
+          <span>{painel.isLoading
+            ? "Buscando os dados públicos do município (IBGE, PNCP, Obrasgov e Câmara)… pode levar alguns segundos."
+            : `Ainda atualizando ${p!.atualizando!.map((x) => (x === "licitacoes" ? "as licitações (PNCP)" : x === "obras" ? "as obras (Obrasgov)" : x)).join(" e ")} — essas fontes são lentas; a tela se atualiza sozinha.`}</span>
+        </div>
+      )}
+
       {/* IBGE */}
       <Secao titulo="O município em números" icone={MapPin} fonte="IBGE" link={ib?.link} atualizado={ib?.atualizado_em} erro={ib?.erro}>
         {painel.isLoading ? <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-5">{[1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="h-16" />)}</div> : !ib ? <p className="text-sm text-muted-foreground">Sem dados do IBGE agora.</p> : (
