@@ -37,7 +37,7 @@ const MODELOS = (Deno.env.get("JORGINHO_MODELOS") || "nvidia/nemotron-3-ultra-55
 const MODELOS_VOZ = (Deno.env.get("JORGINHO_MODELOS_VOZ") || "nvidia/nemotron-3.5-super-vl-120b-a12b,nvidia/nemotron-3-ultra-550b-a55b").split(",").map((s) => s.trim()).filter(Boolean);
 const LIMITE_DIA = Number(Deno.env.get("JORGINHO_LIMITE_DIA") || 0); // 0 = sem limite
 const FUSO = "America/Sao_Paulo";
-const MAX_RODADAS = 5;
+const MAX_RODADAS = 6;
 // Modelos de raciocínio (ex.: Nemotron 3) pensam antes de responder: lento e gasta a resposta.
 // Desligado por padrão; JORGINHO_RACIOCINIO=ligado mantém.
 const SEM_RACIOCINIO = (Deno.env.get("JORGINHO_RACIOCINIO") || "").toLowerCase() !== "ligado";
@@ -169,37 +169,53 @@ const PROP_FILTROS = {
   texto: { type: "string", description: "Palavras para buscar no título, protocolo, munícipe, descrição e endereço" },
 };
 
+const PRIORIDADE = { type: "string", enum: ["baixa", "media", "alta", "urgente"] };
+
 const FERRAMENTAS = [
-  { type: "function", function: { name: "contar_demandas", description: "Conta demandas com filtros; pode agrupar por área, bairro, status, responsável, prioridade ou mês de entrada.", parameters: { type: "object", properties: { ...PROP_FILTROS, agrupar_por: { type: "string", enum: ["area", "bairro", "status", "responsavel", "prioridade", "mes"] } } } } },
+  // ── Consultas (respondem na hora) ──
+  { type: "function", function: { name: "contar_demandas", description: "Conta demandas com filtros; pode agrupar por área, bairro, status, responsável, prioridade, origem ou mês de entrada. Use para rankings e comparações.", parameters: { type: "object", properties: { ...PROP_FILTROS, agrupar_por: { type: "string", enum: ["area", "bairro", "status", "responsavel", "prioridade", "origem", "mes"] } } } } },
   { type: "function", function: { name: "listar_demandas", description: "Lista até 10 demandas com filtros (protocolo, título, status, área, prazo, link).", parameters: { type: "object", properties: { ...PROP_FILTROS, ordem: { type: "string", enum: ["recentes", "antigas", "prazo"] }, limite: { type: "integer", minimum: 1, maximum: 10 } } } } },
-  { type: "function", function: { name: "ver_demanda", description: "Detalhes de uma demanda pelo protocolo, com as últimas atividades.", parameters: { type: "object", properties: { protocolo: { type: "string" } }, required: ["protocolo"] } } },
-  { type: "function", function: { name: "numeros_do_periodo", description: "Quantas entraram e quantas foram concluídas num período, e como está a fila hoje.", parameters: { type: "object", properties: { de: { type: "string", description: "AAAA-MM-DD" }, ate: { type: "string", description: "AAAA-MM-DD" } }, required: ["de", "ate"] } } },
-  { type: "function", function: { name: "minhas_tarefas", description: "Cartões dos quadros com quem pergunta (responsável ou colaborando), em aberto.", parameters: { type: "object", properties: {} } } },
-  { type: "function", function: { name: "agenda", description: "Compromissos da agenda (mandato e pessoal) a partir de uma data.", parameters: { type: "object", properties: { a_partir_de: { type: "string", description: "AAAA-MM-DD; padrão hoje" }, dias: { type: "integer", minimum: 1, maximum: 14 } } } } },
+  { type: "function", function: { name: "ver_demanda", description: "Detalhes de uma demanda pelo protocolo, com as últimas atividades da linha do tempo, tarefas e compromissos ligados.", parameters: { type: "object", properties: { protocolo: { type: "string" } }, required: ["protocolo"] } } },
+  { type: "function", function: { name: "numeros_do_periodo", description: "Painel de um período: quantas entraram, quantas foram concluídas, tempo médio para concluir, as áreas e bairros que mais receberam, e como está a fila hoje (abertas, atrasadas, sem responsável). Para comparar, chame de novo com o período anterior.", parameters: { type: "object", properties: { de: { type: "string", description: "AAAA-MM-DD" }, ate: { type: "string", description: "AAAA-MM-DD" } }, required: ["de", "ate"] } } },
+  { type: "function", function: { name: "minhas_tarefas", description: "Cartões dos quadros com quem pergunta (responsável ou colaborando), em aberto, com id, etapa, quadro e prazo.", parameters: { type: "object", properties: {} } } },
+  { type: "function", function: { name: "tarefas_do_quadro", description: "Cartões de um quadro (projeto ou 'meu quadro') por etapa, com responsável e prazo; pode filtrar só os atrasados ou de uma pessoa.", parameters: { type: "object", properties: { quadro: { type: "string" }, atrasadas: { type: "boolean" }, responsavel: { type: "string" } }, required: ["quadro"] } } },
+  { type: "function", function: { name: "agenda", description: "Compromissos da agenda (mandato e pessoal) a partir de uma data, com hora e se a pessoa pode editar.", parameters: { type: "object", properties: { a_partir_de: { type: "string", description: "AAAA-MM-DD; padrão hoje" }, dias: { type: "integer", minimum: 1, maximum: 14 }, busca: { type: "string", description: "Texto para procurar no título/local" } } } } },
   { type: "function", function: { name: "buscar_municipe", description: "Procura munícipes pelo nome e diz quantas demandas cada um tem (sem dados de contato).", parameters: { type: "object", properties: { nome: { type: "string" } }, required: ["nome"] } } },
-  { type: "function", function: { name: "propor_tarefa", description: "PROPÕE criar uma tarefa (cartão) num quadro — o Meu quadro por padrão ou um quadro de projeto pelo nome —, opcionalmente vinculada a uma demanda e com responsável. A pessoa confirma.", parameters: { type: "object", properties: { titulo: { type: "string" }, prazo: { type: "string", description: "AAAA-MM-DD" }, descricao: { type: "string" }, quadro: { type: "string", description: "Nome do quadro; vazio = Meu quadro" }, demanda: { type: "string", description: "Protocolo da demanda a vincular" }, responsavel: { type: "string", description: "Pessoa da equipe; 'eu' = quem pede" } }, required: ["titulo"] } } },
-  { type: "function", function: { name: "propor_alterar_demanda", description: "PROPÕE mudar status, prioridade e/ou área de uma ou mais demandas. A pessoa confirma.", parameters: { type: "object", properties: { protocolos: { type: "array", items: { type: "string" } }, status: { type: "string", description: "Nome do status do gabinete" }, prioridade: { type: "string", enum: ["baixa", "media", "alta", "urgente"] }, area: { type: "string", description: "Nome da área" } }, required: ["protocolos"] } } },
   { type: "function", function: { name: "ver_municipe", description: "Prontuário de um munícipe pelo nome: bairro, demandas dele e últimos registros do prontuário (sem dados de contato). Se houver homônimos, devolve a lista para a pessoa escolher.", parameters: { type: "object", properties: { nome: { type: "string" } }, required: ["nome"] } } },
-  { type: "function", function: { name: "propor_registro_prontuario", description: "PROPÕE registrar algo no prontuário de um munícipe (ligação, visita, reunião, atendimento, WhatsApp, anotação). A pessoa confirma.", parameters: { type: "object", properties: { municipe: { type: "string" }, tipo: { type: "string", enum: ["anotacao", "ligacao", "reuniao", "visita", "whatsapp", "atendimento", "evento"] }, titulo: { type: "string" }, texto: { type: "string" } }, required: ["municipe", "tipo", "texto"] } } },
-  { type: "function", function: { name: "propor_municipe_novo", description: "PROPÕE cadastrar um munícipe novo (só quando a pessoa disser que é alguém que ainda não está no cadastro). A pessoa confirma.", parameters: { type: "object", properties: { nome: { type: "string" }, bairro: { type: "string" } }, required: ["nome"] } } },
-  { type: "function", function: { name: "propor_compromisso", description: "PROPÕE marcar um compromisso no Google Agenda (a agenda da pessoa, ou a do mandato se ela pedir e puder). A pessoa confirma.", parameters: { type: "object", properties: { titulo: { type: "string" }, inicio: { type: "string", description: "AAAA-MM-DDTHH:MM (horário de Brasília)" }, duracao_min: { type: "integer", minimum: 5, maximum: 600 }, local: { type: "string" }, agenda: { type: "string", enum: ["minha", "mandato"] }, demanda: { type: "string", description: "Protocolo a vincular, se for sobre uma demanda" } }, required: ["titulo", "inicio"] } } },
   { type: "function", function: { name: "abrir_tela", description: "Abre na tela uma demanda, o prontuário de um munícipe, um quadro ou uma tela do sistema (não muda nada; abre na hora).", parameters: { type: "object", properties: { demanda: { type: "string", description: "Protocolo" }, municipe: { type: "string", description: "Nome do munícipe" }, quadro: { type: "string", description: "Nome do quadro ('meu quadro' = o pessoal)" }, caminho: { type: "string", enum: ["/inicio", "/demandas", "/municipes", "/quadros", "/agenda", "/mapa", "/analises"] } } } } },
+  { type: "function", function: { name: "abrir_formulario_demanda", description: "Abre o formulário de NOVA DEMANDA na tela; você e a pessoa preenchem juntos, conversando (ela pode responder por voz). Use sempre que a pessoa quiser cadastrar/registrar/abrir uma demanda. Passe só o que ela já contou. 'titulo' é uma manchete curta (3 a 8 palavras), NUNCA o relato.", parameters: { type: "object", properties: { titulo: { type: "string", description: "Manchete curta, ex.: 'Poste apagado na Rua das Flores'" }, descricao: { type: "string", description: "O relato, se ela já contou" }, municipe: { type: "string", description: "Nome de quem pediu, se disse" }, bairro: { type: "string" }, logradouro: { type: "string" }, area: { type: "string" }, responsavel: { type: "string", description: "Quem da equipe cuida, se disse ('eu' = quem fala)" }, prioridade: PRIORIDADE } } } },
+  { type: "function", function: { name: "preparar_whatsapp", description: "Prepara um RASCUNHO de mensagem de WhatsApp para o munícipe de uma demanda (a pessoa revisa, copia ou abre no WhatsApp; nada é enviado sozinho). Leia a demanda com ver_demanda antes, para escrever com o que aconteceu de fato.", parameters: { type: "object", properties: { protocolo: { type: "string" }, mensagem: { type: "string", description: "O texto, cordial e simples, começando pelo primeiro nome do munícipe; sem prometer o que não depende do gabinete; até ~700 caracteres" } }, required: ["protocolo", "mensagem"] } } },
+  // ── Propostas (a pessoa confirma antes) ──
+  { type: "function", function: { name: "propor_tarefa", description: "PROPÕE criar uma tarefa (cartão) num quadro — o Meu quadro por padrão ou um quadro de projeto pelo nome. Só proponha se a pessoa PEDIU ou ACEITOU a tarefa. Antes, pergunte o que faltar entre: quadro (se ela tem projetos), responsável e prazo. Título curto começando com verbo ('Cobrar resposta da Secretaria de Obras'); descrição com o que fazer e o resultado esperado; checklist com os passos quando houver; vincule a demanda quando a tarefa for sobre ela.", parameters: { type: "object", properties: { titulo: { type: "string" }, descricao: { type: "string" }, quadro: { type: "string", description: "Nome do quadro; vazio = Meu quadro" }, etapa: { type: "string", description: "Etapa/coluna inicial; vazio = a primeira" }, demanda: { type: "string", description: "Protocolo da demanda a vincular" }, responsavel: { type: "string", description: "Pessoa da equipe; 'eu' = quem pede" }, colaboradores: { type: "array", items: { type: "string" }, description: "Outras pessoas da equipe que ajudam" }, prazo: { type: "string", description: "AAAA-MM-DD" }, prioridade: PRIORIDADE, checklist: { type: "array", items: { type: "string" }, description: "Passos curtos (até 10)" } }, required: ["titulo"] } } },
+  { type: "function", function: { name: "propor_atualizar_cartao", description: "PROPÕE mudar um cartão dos quadros: concluir (levar para a etapa final), mover para outra etapa, mudar prazo, responsável ou prioridade, ou incluir itens no checklist. Identifique o cartão pelo id (de minhas_tarefas/tarefas_do_quadro) ou por um trecho do título.", parameters: { type: "object", properties: { cartao_id: { type: "string" }, cartao: { type: "string", description: "Trecho do título, se não tiver o id" }, quadro: { type: "string" }, concluir: { type: "boolean" }, etapa: { type: "string", description: "Nome da etapa de destino" }, prazo: { type: "string", description: "AAAA-MM-DD" }, responsavel: { type: "string" }, prioridade: PRIORIDADE, checklist: { type: "array", items: { type: "string" } } } } } },
+  { type: "function", function: { name: "propor_alterar_demanda", description: "PROPÕE mudar status, prioridade e/ou área de uma ou mais demandas. A pessoa confirma.", parameters: { type: "object", properties: { protocolos: { type: "array", items: { type: "string" } }, status: { type: "string", description: "Nome do status do gabinete" }, prioridade: PRIORIDADE, area: { type: "string", description: "Nome da área" } }, required: ["protocolos"] } } },
   { type: "function", function: { name: "propor_responsavel", description: "PROPÕE passar demandas para uma pessoa da equipe. A pessoa confirma na tela.", parameters: { type: "object", properties: { protocolos: { type: "array", items: { type: "string" } }, pessoa: { type: "string" } }, required: ["protocolos", "pessoa"] } } },
   { type: "function", function: { name: "propor_prazo", description: "PROPÕE definir o prazo de uma demanda. A pessoa confirma na tela.", parameters: { type: "object", properties: { protocolo: { type: "string" }, prazo: { type: "string", description: "AAAA-MM-DD" } }, required: ["protocolo", "prazo"] } } },
-  { type: "function", function: { name: "propor_comentario", description: "PROPÕE registrar uma atividade na linha do tempo de uma demanda: comentário, visita técnica ou atualização. A pessoa confirma.", parameters: { type: "object", properties: { protocolo: { type: "string" }, texto: { type: "string" }, tipo: { type: "string", enum: ["comentario", "visita", "atualizacao"] } }, required: ["protocolo", "texto"] } } },
-  { type: "function", function: { name: "abrir_formulario_demanda", description: "Abre o formulário de NOVA DEMANDA na tela; você e a pessoa preenchem juntos, conversando (ela pode responder por voz). Use sempre que a pessoa quiser cadastrar/registrar/abrir uma demanda. Passe o que ela já contou.", parameters: { type: "object", properties: { titulo: { type: "string" }, descricao: { type: "string", description: "O relato, se ela já contou" }, municipe: { type: "string", description: "Nome de quem pediu, se disse" }, bairro: { type: "string" }, logradouro: { type: "string" }, area: { type: "string" }, prioridade: { type: "string", enum: ["baixa", "media", "alta", "urgente"] } } } } },
+  { type: "function", function: { name: "propor_comentario", description: "PROPÕE registrar uma atividade na linha do tempo de uma demanda (comentário, visita técnica ou atualização). Uma boa atividade diz: o que foi feito, com quem/qual órgão, o resultado e o próximo passo. Pergunte em uma frase o que faltar disso (sem interrogatório). Se for uma propositura (indicação, requerimento, projeto…), preencha propositura e status.", parameters: { type: "object", properties: { protocolo: { type: "string" }, tipo: { type: "string", enum: ["comentario", "visita", "atualizacao"] }, titulo: { type: "string", description: "Resumo de até 8 palavras, ex.: 'Ofício enviado à Secretaria de Obras'" }, texto: { type: "string", description: "O registro, bem escrito: o que aconteceu, resultado e próximo passo" }, quando: { type: "string", description: "AAAA-MM-DDTHH:MM, se não foi agora ('ontem à tarde')" }, propositura: { type: "string", enum: ["indicacao", "requerimento", "req_informacao_art58", "projeto_lei", "projeto_decreto_legislativo", "projeto_resolucao", "voto_mocao", "emenda"] }, status_propositura: { type: "string", enum: ["tramitando", "aguardando_resposta", "respondido", "atendido", "aprovado", "rejeitado", "dilacao_prazo", "realizado", "retirado"] }, link_propositura: { type: "string" } }, required: ["protocolo", "texto"] } } },
+  { type: "function", function: { name: "propor_registro_prontuario", description: "PROPÕE registrar um contato no prontuário de um munícipe (ligação, visita, reunião, atendimento, WhatsApp, e-mail, evento, anotação). Um bom registro diz: o assunto, o que foi conversado/combinado e o próximo passo; e quando foi, se não foi agora. Pergunte em uma frase o que faltar disso.", parameters: { type: "object", properties: { municipe: { type: "string" }, tipo: { type: "string", enum: ["anotacao", "ligacao", "reuniao", "visita", "whatsapp", "email", "atendimento", "evento"] }, titulo: { type: "string", description: "Assunto em até 8 palavras" }, texto: { type: "string", description: "O que foi tratado, combinado e o próximo passo" }, quando: { type: "string", description: "AAAA-MM-DDTHH:MM, se não foi agora" } }, required: ["municipe", "tipo", "texto"] } } },
+  { type: "function", function: { name: "propor_municipe_novo", description: "PROPÕE cadastrar um munícipe novo (só quando a pessoa disser que é alguém que ainda não está no cadastro). A pessoa confirma.", parameters: { type: "object", properties: { nome: { type: "string" }, bairro: { type: "string" } }, required: ["nome"] } } },
+  { type: "function", function: { name: "propor_compromisso", description: "PROPÕE marcar um compromisso no Google Agenda (a agenda da pessoa, ou a do mandato se ela pedir e puder editar). Se ela não edita a agenda do mandato, use propor_pedido_horario. A pessoa confirma.", parameters: { type: "object", properties: { titulo: { type: "string" }, inicio: { type: "string", description: "AAAA-MM-DDTHH:MM (horário de Brasília)" }, duracao_min: { type: "integer", minimum: 5, maximum: 600 }, local: { type: "string" }, agenda: { type: "string", enum: ["minha", "mandato"] }, demanda: { type: "string", description: "Protocolo a vincular, se for sobre uma demanda" } }, required: ["titulo", "inicio"] } } },
+  { type: "function", function: { name: "propor_editar_compromisso", description: "PROPÕE mudar um compromisso que já está na agenda (horário, duração, título ou local). Identifique pelo dia e um trecho do título (e a hora, se houver dois parecidos).", parameters: { type: "object", properties: { dia: { type: "string", description: "AAAA-MM-DD do compromisso atual" }, titulo: { type: "string", description: "Trecho do título atual" }, hora: { type: "string", description: "HH:MM atual, para desempatar" }, novo_inicio: { type: "string", description: "AAAA-MM-DDTHH:MM" }, duracao_min: { type: "integer", minimum: 5, maximum: 600 }, novo_titulo: { type: "string" }, novo_local: { type: "string" } }, required: ["dia", "titulo"] } } },
+  { type: "function", function: { name: "propor_desmarcar_compromisso", description: "PROPÕE desmarcar (apagar) um compromisso da agenda; os convidados são avisados pelo Google. Identifique pelo dia e um trecho do título.", parameters: { type: "object", properties: { dia: { type: "string", description: "AAAA-MM-DD" }, titulo: { type: "string" }, hora: { type: "string", description: "HH:MM, para desempatar" } }, required: ["dia", "titulo"] } } },
+  { type: "function", function: { name: "propor_pedido_horario", description: "PROPÕE um \"Pedir horário\" na agenda do mandato (para quem não edita essa agenda): até 3 opções de horário; quem edita a agenda aprova uma, recusa ou contrapropõe. Pergunte o assunto e as opções de dia/hora, se faltarem.", parameters: { type: "object", properties: { titulo: { type: "string" }, opcoes: { type: "array", items: { type: "string", description: "AAAA-MM-DDTHH:MM" }, description: "1 a 3 horários de início" }, duracao_min: { type: "integer", minimum: 15, maximum: 600 }, local: { type: "string" }, descricao: { type: "string", description: "Pauta / motivo" }, demanda: { type: "string", description: "Protocolo, se for sobre uma demanda" } }, required: ["titulo", "opcoes"] } } },
 ];
 
+type Demandinha = { id: string; protocolo: string; titulo: string };
 type Acao =
-  | { tipo: "criar_tarefa"; titulo: string; prazo?: string | null; descricao?: string | null; boardId?: string | null; quadroNome?: string | null; demandaId?: string | null; protocolo?: string | null; responsavelId?: string | null; responsavelNome?: string | null }
-  | { tipo: "alterar_demanda"; demandas: { id: string; protocolo: string; titulo: string }[]; status?: { slug: string; nome: string }; prioridade?: string; area?: { id: string; nome: string } }
-  | { tipo: "registrar_prontuario"; municipeId: string; municipeNome: string; atividade: string; titulo: string; texto: string }
+  | { tipo: "criar_tarefa"; titulo: string; prazo?: string | null; descricao?: string | null; boardId?: string | null; quadroNome?: string | null; colunaId?: string | null; etapaNome?: string | null; demandaId?: string | null; protocolo?: string | null; responsavelId?: string | null; responsavelNome?: string | null; colaboradores?: { id: string; nome: string }[]; prioridade?: string | null; checklist?: string[] }
+  | { tipo: "atualizar_cartao"; cardId: string; cardTitulo: string; boardId: string; quadroNome: string; colunaId?: string | null; etapaNome?: string | null; concluir?: boolean; prazo?: string | null; responsavelId?: string | null; responsavelNome?: string | null; prioridade?: string | null; checklist?: string[] }
+  | { tipo: "alterar_demanda"; demandas: Demandinha[]; status?: { slug: string; nome: string }; prioridade?: string; area?: { id: string; nome: string } }
+  | { tipo: "registrar_prontuario"; municipeId: string; municipeNome: string; atividade: string; titulo: string; texto: string; quando?: string | null }
   | { tipo: "criar_municipe"; nome: string; bairro?: string | null }
   | { tipo: "criar_compromisso"; titulo: string; inicio: string; fim: string; local?: string | null; agenda: "pessoal" | "mandato"; demandaId?: string | null; protocolo?: string | null }
+  | { tipo: "editar_compromisso"; origem: "pessoal" | "mandato"; calendarId: string; eventId: string; tituloAtual: string; inicioAtual: string; titulo: string; inicio: string; fim: string; local: string; descricao: string; diaInteiro: boolean }
+  | { tipo: "desmarcar_compromisso"; origem: "pessoal" | "mandato"; calendarId: string; eventId: string; titulo: string; inicio: string; convidados: number }
+  | { tipo: "pedir_horario"; titulo: string; opcoes: { inicio: string; fim: string }[]; local?: string | null; descricao?: string | null; demandaId?: string | null; protocolo?: string | null }
+  | { tipo: "whatsapp"; protocolo: string; municipeNome: string; telefone: string | null; mensagem: string; demandaId: string }
   | { tipo: "navegar"; link: string; rotulo: string }
-  | { tipo: "mudar_responsavel"; demandas: { id: string; protocolo: string; titulo: string }[]; pessoaId: string; pessoaNome: string }
+  | { tipo: "mudar_responsavel"; demandas: Demandinha[]; pessoaId: string; pessoaNome: string }
   | { tipo: "mudar_prazo"; demandaId: string; protocolo: string; titulo: string; prazo: string }
-  | { tipo: "comentar"; demandaId: string; protocolo: string; titulo: string; texto: string; atividade?: string }
+  | { tipo: "comentar"; demandaId: string; protocolo: string; titulo: string; texto: string; atividade?: string; tituloAtividade?: string | null; quando?: string | null; propositura?: string | null; statusPropositura?: string | null; linkPropositura?: string | null }
   | { tipo: "abrir_formulario"; formulario: "nova_demanda"; valores: Record<string, string> };
 
 async function demandaPorProtocolo(c: Contexto, protocolo: string) {
@@ -222,6 +238,95 @@ async function municipeUnico(c: Contexto, nome: string): Promise<{ municipe: { i
   return { lista: lista.map((m) => ({ nome: m.nome, bairro: m.bairro })) };
 }
 
+/** Chama a função google-agenda com o login de quem pergunta (as mesmas regras da tela Agenda). */
+async function chamarAgenda(c: Contexto, acao: string, corpo: Record<string, unknown> = {}) {
+  const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/google-agenda`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${c.token}`, apikey: Deno.env.get("SUPABASE_ANON_KEY")!, "Content-Type": "application/json" },
+    body: JSON.stringify({ acao, ...corpo }),
+  });
+  const dados = await r.json().catch(() => ({}));
+  return { ok: r.ok, dados: dados as any };
+}
+
+const horaDe = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { timeZone: FUSO, hour: "2-digit", minute: "2-digit" });
+/** "2026-12-03T14:30" (horário de Brasília) → ISO */
+const deBrasilia = (s: string) => new Date(`${s.slice(0, 16)}:00-03:00`);
+const DATA_HORA = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+
+/** Acha UM compromisso pelo dia + trecho do título (e hora, para desempatar). */
+async function compromissoUnico(c: Contexto, dia: string, titulo: string, hora?: string): Promise<{ evento: any } | { erro: string } | { opcoes: { titulo: string; hora: string; agenda: string }[] }> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia || "")) return { erro: "Diga o dia do compromisso (AAAA-MM-DD)." };
+  const { ok, dados } = await chamarAgenda(c, "eventos", { de: new Date(`${dia}T00:00:00-03:00`).toISOString(), ate: new Date(`${somarDias(dia, 1)}T00:00:00-03:00`).toISOString() });
+  if (!ok) return { erro: dados?.error || "Não consegui ler a agenda." };
+  let lista = ((dados.eventos ?? []) as any[]).filter((e) => !e.oculto);
+  if (titulo) lista = lista.filter((e) => parecido(e.titulo, titulo) || normalizar(titulo).split(/\s+/).filter((p) => p.length > 2).every((p) => normalizar(e.titulo).includes(p)));
+  if (hora && lista.length > 1) { const h = lista.filter((e) => !e.diaInteiro && horaDe(e.inicio) === hora.slice(0, 5)); if (h.length) lista = h; }
+  if (!lista.length) return { erro: `Não achei "${titulo}" na agenda de ${dia}.` };
+  if (lista.length > 1) return { opcoes: lista.slice(0, 6).map((e) => ({ titulo: e.titulo, hora: e.diaInteiro ? "dia inteiro" : horaDe(e.inicio), agenda: e.origem === "mandato" ? "mandato" : "minha" })) };
+  const e = lista[0];
+  if (!e.podeEditar) {
+    return { erro: e.origem === "mandato" ? "Esse compromisso é da agenda do mandato e você não edita essa agenda. Sugira falar com quem edita ou usar \"Pedir horário\" (propor_pedido_horario)." : "Esse compromisso não pode ser alterado por aqui (é um convite de outra pessoa). Dá para recusar o convite na Agenda." };
+  }
+  return { evento: e };
+}
+
+async function quadroPorNome(c: Contexto, nome?: string) {
+  const { data: qs } = await c.sb.from("kanban_boards").select("id, nome, tipo, dono_id").is("arquivado_em", null).limit(100);
+  const todos = (qs ?? []) as any[];
+  const n = String(nome || "").trim();
+  if (!n || /^(meu|minha|pessoal)/.test(normalizar(n))) {
+    const b = todos.find((x) => x.tipo === "pessoal" && x.dono_id === c.uid);
+    return { quadro: b ? { id: b.id as string, nome: "Meu quadro" } : null, pessoal: true, todos };
+  }
+  const b = todos.find((x) => x.tipo !== "pessoal" && normalizar(x.nome) === normalizar(n)) || todos.find((x) => x.tipo !== "pessoal" && parecido(x.nome, n));
+  return { quadro: b ? { id: b.id as string, nome: b.nome as string } : null, pessoal: false, todos };
+}
+
+const colunaFinal = (col: any) => /conclu|feito|finaliz|entregue|done/.test(`${col?.slug ?? ""} ${col?.nome ?? ""}`.toLowerCase());
+
+async function colunasDo(c: Contexto, boardId: string) {
+  const { data } = await c.sb.from("kanban_board_colunas").select("id, nome, slug, ordem").eq("board_id", boardId).eq("arquivada", false).order("ordem");
+  return (data ?? []) as { id: string; nome: string; slug: string | null; ordem: number }[];
+}
+
+function pessoasPorNome(c: Contexto, nomes: unknown) {
+  return (Array.isArray(nomes) ? nomes : []).slice(0, 8).map((n) => resolverPessoa(c, String(n))).filter(Boolean) as { id: string; nome: string }[];
+}
+const listaCurta = (xs: unknown, n = 10, tam = 140) => (Array.isArray(xs) ? xs : []).map((x) => String(x || "").trim()).filter(Boolean).slice(0, n).map((x) => x.slice(0, tam));
+
+const plano = (x: string) => normalizar(x).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+/** O título é o relato colado (o começo dele, com mais de 5 palavras)? */
+function copiaDoRelato(titulo: string, relato: string) {
+  const t = plano(titulo), r = plano(relato);
+  return t.split(" ").length > 5 && !!r && (r.startsWith(t) || t.startsWith(r.slice(0, 60))) && r.length > t.length + 15;
+}
+/** O título serve? (curto, manchete, não é o relato colado) */
+function tituloRuim(titulo: string, relato: string) {
+  const t = plano(titulo);
+  if (!t) return true;
+  if (titulo.length > 80 || t.split(" ").length > 11) return true;
+  if (/^(o|a)?\s*municipe\b|\b(relata|relatou|informa|informou|solicita|solicitou|pediu|reclama|reclamou)\b/.test(t)) return true;
+  return copiaDoRelato(titulo, relato);
+}
+
+/** Título de manchete (3 a 8 palavras) feito pela IA a partir do relato; reserva: heurística. */
+async function criarTitulo(relato: string) {
+  try {
+    const { d } = await chamarModelo({
+      messages: [
+        { role: "system", content: "Crie o TÍTULO de uma demanda de gabinete a partir do relato: uma manchete de 3 a 8 palavras, com o problema e o lugar quando houver (ex.: \"Poste apagado na Rua das Flores\", \"Pedido de vaga em creche\", \"Buraco na Av. Brasil, 1200\"). Sem citar o munícipe, sem verbo 'relata/solicita', sem ponto final. Responda só com o título." },
+        { role: "user", content: relato.slice(0, 1500) },
+      ],
+      temperature: 0.2, max_tokens: 40,
+    }, MODELOS_VOZ.length ? MODELOS_VOZ : MODELOS);
+    const m = d?.choices?.[0]?.message || {};
+    const t = limparTexto(m.content || "").split("\n")[0].replace(/^["“'*\s]+|["”'*.\s]+$/g, "").trim();
+    if (t && !tituloRuim(t, relato)) return t.slice(0, 80);
+  } catch { /* usa a reserva */ }
+  return tituloDoRelato(relato);
+}
+
 async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao[]): Promise<unknown> {
   switch (nome) {
     case "contar_demandas": {
@@ -230,7 +335,7 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
         if (error) throw new Erro(400, error.message);
         return { total: count ?? 0 };
       }
-      const col = ({ area: "area_id", bairro: "bairro", status: "status", responsavel: "responsavel_id", prioridade: "prioridade", mes: "created_at" } as any)[a.agrupar_por];
+      const col = ({ area: "area_id", bairro: "bairro", status: "status", responsavel: "responsavel_id", prioridade: "prioridade", origem: "origem", mes: "created_at" } as any)[a.agrupar_por];
       const linhas = await buscarTodas(() => aplicarFiltros(c.sb.from("demandas").select(`id, ${col}`).order("id"), c, a));
       const grupos = new Map<string, number>();
       linhas.forEach((l) => {
@@ -263,25 +368,51 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
         .select("id, protocolo, titulo, descricao, status, area_id, bairro, prioridade, data_prazo, created_at, concluida_em, responsavel_id, origem, municipes(nome)")
         .ilike("protocolo", p).maybeSingle();
       if (!d) return { erro: "Demanda não encontrada (ou você não tem acesso)." };
-      const { data: at } = await c.sb.from("demanda_atividades").select("tipo_atividade, titulo, descricao, created_at, created_by").eq("demanda_id", (d as any).id).order("created_at", { ascending: false }).limit(8);
+      const [{ data: at }, { data: tf }] = await Promise.all([
+        c.sb.from("demanda_atividades").select("tipo_atividade, titulo, descricao, data_atividade, created_at, created_by, propositura, status_propositura").eq("demanda_id", (d as any).id).order("data_atividade", { ascending: false }).limit(8),
+        c.sb.from("kanban_board_card_demandas").select("kanban_board_cards(id, titulo, data_prazo, board_id, arquivado_em, responsavel_id, kanban_board_colunas(nome, slug), kanban_boards(nome, tipo, dono_id))").eq("demanda_id", (d as any).id).limit(10),
+      ]);
+      const tarefas = (tf ?? []).map((x: any) => x.kanban_board_cards).filter((t: any) => t && !t.arquivado_em);
       return {
         protocolo: (d as any).protocolo, titulo: (d as any).titulo, descricao: String((d as any).descricao || "").slice(0, 1200),
         status: nomeStatus(c, (d as any).status), area: nomeArea(c, (d as any).area_id), bairro: (d as any).bairro, prioridade: (d as any).prioridade,
         prazo: (d as any).data_prazo, entrou: String((d as any).created_at).slice(0, 10), concluida_em: (d as any).concluida_em?.slice(0, 10) || null,
         responsavel: nomePessoa(c, (d as any).responsavel_id), municipe: primeiroNome((d as any).municipes?.nome), origem: (d as any).origem, link: linkDemanda((d as any).protocolo),
-        atividades: (at ?? []).map((x: any) => ({ quando: String(x.created_at).slice(0, 10), quem: primeiroNome(nomePessoa(c, x.created_by)), tipo: x.tipo_atividade, titulo: x.titulo, texto: String(x.descricao || "").replace(/<[^>]+>/g, " ").slice(0, 300) })),
+        atividades: (at ?? []).map((x: any) => ({ quando: String(x.data_atividade || x.created_at).slice(0, 10), quem: primeiroNome(nomePessoa(c, x.created_by)), tipo: x.tipo_atividade, titulo: x.titulo, texto: String(x.descricao || "").replace(/<[^>]+>/g, " ").slice(0, 300), propositura: x.propositura || undefined, status_propositura: x.status_propositura || undefined })),
+        tarefas: tarefas.map((t: any) => ({ id: t.id, titulo: t.titulo, etapa: t.kanban_board_colunas?.nome, concluida: colunaFinal(t.kanban_board_colunas), prazo: t.data_prazo, responsavel: t.responsavel_id ? primeiroNome(nomePessoa(c, t.responsavel_id)) : null, quadro: t.kanban_boards?.tipo === "pessoal" && t.kanban_boards?.dono_id === c.uid ? "Meu quadro" : t.kanban_boards?.nome, link: `/quadros/${t.board_id}?cartao=${t.id}` })),
       };
     }
     case "numeros_do_periodo": {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(a.de || "") || !/^\d{4}-\d{2}-\d{2}$/.test(a.ate || "")) return { erro: "Período inválido; use AAAA-MM-DD." };
       const finais = c.status.filter((s) => s.final).map((s) => s.slug);
       const conta = async (f: (q: any) => any) => { const { count } = await f(c.sb.from("demandas").select("id", { count: "exact", head: true })); return count ?? 0; };
-      const [entraram, concluidas, abertas, atrasadas] = await Promise.all([
-        conta((q) => q.gte("created_at", `${a.de}T00:00:00-03:00`).lte("created_at", `${a.ate}T23:59:59-03:00`)),
-        conta((q) => q.gte("concluida_em", `${a.de}T00:00:00-03:00`).lte("concluida_em", `${a.ate}T23:59:59-03:00`)),
+      const ini = `${a.de}T00:00:00-03:00`, fim = `${a.ate}T23:59:59-03:00`;
+      const [entradas, concluidas, abertas, atrasadas, semResp] = await Promise.all([
+        buscarTodas(() => c.sb.from("demandas").select("id, area_id, bairro, origem").gte("created_at", ini).lte("created_at", fim).order("id")),
+        buscarTodas(() => c.sb.from("demandas").select("id, created_at, concluida_em, area_id").gte("concluida_em", ini).lte("concluida_em", fim).order("id")),
         conta((q) => aplicarFiltros(q, c, { situacao: "abertas" })),
         conta((q) => aplicarFiltros(q, c, { situacao: "atrasadas" })),
+        conta((q) => aplicarFiltros(q, c, { situacao: "sem_responsavel" })),
       ]);
-      return { periodo: { de: a.de, ate: a.ate }, entraram, concluidas_no_periodo: concluidas, abertas_hoje: abertas, atrasadas_hoje: atrasadas, status_finais: finais.map((s) => nomeStatus(c, s)) };
+      const top = (xs: any[], f: (x: any) => string, n = 5) => {
+        const m = new Map<string, number>();
+        xs.forEach((x) => { const k = f(x) || "–"; m.set(k, (m.get(k) || 0) + 1); });
+        return [...m.entries()].sort((x, y) => y[1] - x[1]).slice(0, n).map(([nome, qtd]) => ({ nome, qtd }));
+      };
+      const dias = concluidas.map((d: any) => (new Date(d.concluida_em).getTime() - new Date(d.created_at).getTime()) / 86_400_000).filter((x: number) => x >= 0).sort((x: number, y: number) => x - y);
+      const media = dias.length ? Math.round((dias.reduce((s: number, x: number) => s + x, 0) / dias.length) * 10) / 10 : null;
+      const mediana = dias.length ? Math.round(dias[Math.floor(dias.length / 2)] * 10) / 10 : null;
+      return {
+        periodo: { de: a.de, ate: a.ate },
+        entraram: entradas.length, concluidas_no_periodo: concluidas.length,
+        dias_para_concluir: { media, mediana },
+        areas_que_mais_receberam: top(entradas, (d) => nomeArea(c, d.area_id)),
+        bairros_que_mais_receberam: top(entradas, (d) => (d.bairro ? String(d.bairro).trim() : "Sem bairro")),
+        origens: top(entradas, (d) => d.origem || "não informada", 4),
+        fila_hoje: { abertas, atrasadas, sem_responsavel: semResp },
+        status_finais: finais.map((s) => nomeStatus(c, s)),
+        link: "/analises",
+      };
     }
     case "minhas_tarefas": {
       const [resp, colab] = await Promise.all([
@@ -296,7 +427,7 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
       return {
         total: abertas.length,
         tarefas: abertas.slice(0, 15).map((t: any) => ({
-          titulo: t.titulo, prazo: t.data_prazo, etapa: t.kanban_board_colunas?.nome,
+          id: t.id, titulo: t.titulo, prazo: t.data_prazo, atrasada: !!t.data_prazo && t.data_prazo < c.hoje, etapa: t.kanban_board_colunas?.nome,
           quadro: t.kanban_boards?.tipo === "pessoal" && t.kanban_boards?.dono_id === c.uid ? "Meu quadro" : t.kanban_boards?.nome,
           link: `/quadros/${t.board_id}?cartao=${t.id}`,
         })),
@@ -306,17 +437,12 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
       const de = a.a_partir_de || c.hoje;
       const dias = Math.min(14, Math.max(1, a.dias || 7));
       const inicio = new Date(`${de}T00:00:00-03:00`), fim = new Date(`${somarDias(de, dias)}T00:00:00-03:00`);
-      const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/google-agenda`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${c.token}`, apikey: Deno.env.get("SUPABASE_ANON_KEY")!, "Content-Type": "application/json" },
-        body: JSON.stringify({ acao: "eventos", de: inicio.toISOString(), ate: fim.toISOString() }),
-      });
-      const corpo = await r.json().catch(() => ({}));
-      if (!r.ok) return { erro: corpo?.error || "Não consegui ler a agenda (talvez ela não esteja conectada)." };
+      const { ok, dados: corpo } = await chamarAgenda(c, "eventos", { de: inicio.toISOString(), ate: fim.toISOString(), ...(a.busca ? { busca: String(a.busca).slice(0, 80) } : {}) });
+      if (!ok) return { erro: corpo?.error || "Não consegui ler a agenda (talvez ela não esteja conectada)." };
       return {
         eventos: (corpo.eventos ?? []).filter((e: any) => e.minhaResposta !== "declined").slice(0, 40).map((e: any) => ({
-          titulo: e.titulo, inicio: e.inicio, fim: e.fim, dia_inteiro: e.diaInteiro, local: e.local || null,
-          agenda: e.origem === "mandato" ? "mandato" : "minha", convite_pendente: e.minhaResposta === "needsAction",
+          titulo: e.titulo, dia: e.diaInteiro ? String(e.inicio).slice(0, 10) : new Intl.DateTimeFormat("en-CA", { timeZone: FUSO }).format(new Date(e.inicio)), hora: e.diaInteiro ? "dia inteiro" : horaDe(e.inicio), fim: e.diaInteiro ? null : horaDe(e.fim),
+          local: e.local || null, agenda: e.origem === "mandato" ? "mandato" : "minha", convite_pendente: e.minhaResposta === "needsAction", pode_editar: !!e.podeEditar,
         })),
         avisos: corpo.avisos ?? [],
         link: `/agenda?dia=${de}`,
@@ -334,25 +460,89 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
       }));
       return { encontrados: lista };
     }
+    case "tarefas_do_quadro": {
+      const { quadro, todos } = await quadroPorNome(c, a.quadro);
+      if (!quadro) return { erro: `Não achei o quadro "${a.quadro}". Quadros: ${todos.filter((b) => b.tipo !== "pessoal").map((b) => b.nome).join(", ") || "só o Meu quadro"}` };
+      const [cols, { data: cards }] = await Promise.all([
+        colunasDo(c, quadro.id),
+        c.sb.from("kanban_board_cards").select("id, titulo, coluna_id, data_prazo, responsavel_id, prioridade").eq("board_id", quadro.id).is("arquivado_em", null).order("ordem").limit(200),
+      ]);
+      const resp = a.responsavel ? resolverPessoa(c, a.responsavel) : null;
+      let lista = (cards ?? []) as any[];
+      if (resp) lista = lista.filter((x) => x.responsavel_id === resp.id);
+      const final = new Set(cols.filter(colunaFinal).map((x) => x.id));
+      if (a.atrasadas) lista = lista.filter((x) => x.data_prazo && x.data_prazo < c.hoje && !final.has(x.coluna_id));
+      return {
+        quadro: quadro.nome, link: `/quadros/${quadro.id}`,
+        etapas: cols.map((col) => {
+          const doCol = lista.filter((x) => x.coluna_id === col.id);
+          return {
+            etapa: col.nome, final: final.has(col.id), total: doCol.length,
+            cartoes: doCol.slice(0, final.has(col.id) ? 5 : 12).map((x) => ({ id: x.id, titulo: x.titulo, prazo: x.data_prazo, atrasado: !!x.data_prazo && x.data_prazo < c.hoje && !final.has(col.id), responsavel: x.responsavel_id ? primeiroNome(nomePessoa(c, x.responsavel_id)) : null, prioridade: x.prioridade })),
+          };
+        }),
+      };
+    }
     case "propor_tarefa": {
       // Quadro: o pessoal por padrão; um de projeto pelo nome (só os que a pessoa enxerga)
-      let boardId: string | null = null, quadroNome: string | null = null;
-      const q = String(a.quadro || "").trim();
-      if (q && !/^(meu|minha|pessoal)/.test(normalizar(q))) {
-        const { data: qs } = await c.sb.from("kanban_boards").select("id, nome, tipo").is("arquivado_em", null).neq("tipo", "pessoal").limit(100);
-        const achado = (qs ?? []).find((b: any) => normalizar(b.nome) === normalizar(q)) || (qs ?? []).find((b: any) => parecido(b.nome, q));
-        if (!achado) return { erro: `Não achei o quadro "${q}". Quadros: ${(qs ?? []).map((b: any) => b.nome).join(", ") || "nenhum além do Meu quadro"}` };
-        boardId = (achado as any).id; quadroNome = (achado as any).nome;
+      const { quadro: q, pessoal, todos } = await quadroPorNome(c, a.quadro);
+      if (!q && !pessoal) return { erro: `Não achei o quadro "${a.quadro}". Quadros: ${todos.filter((b) => b.tipo !== "pessoal").map((b) => b.nome).join(", ") || "nenhum além do Meu quadro"}` };
+      let colunaId: string | null = null, etapaNome: string | null = null;
+      if (q && a.etapa) {
+        const cols = await colunasDo(c, q.id);
+        const col = cols.find((x) => normalizar(x.nome) === normalizar(a.etapa)) || cols.find((x) => parecido(x.nome, a.etapa));
+        if (!col) return { erro: `O quadro não tem a etapa "${a.etapa}". Etapas: ${cols.map((x) => x.nome).join(", ")}` };
+        colunaId = col.id; etapaNome = col.nome;
       }
-      let dem: null | { id: string; protocolo: string; titulo: string } = null;
+      let dem: null | Demandinha = null;
       if (a.demanda) { dem = await demandaPorProtocolo(c, a.demanda); if (!dem) return { erro: `Não achei a demanda ${a.demanda}.` }; }
       const resp = a.responsavel ? resolverPessoa(c, a.responsavel) : null;
       if (a.responsavel && !resp) return { erro: `Não encontrei "${a.responsavel}" na equipe.` };
+      if (a.prazo && !/^\d{4}-\d{2}-\d{2}$/.test(a.prazo)) return { erro: "Prazo inválido; use AAAA-MM-DD." };
+      const colabs = pessoasPorNome(c, a.colaboradores).filter((p) => p.id !== resp?.id);
+      const pr = a.prioridade ? normalizar(a.prioridade).replace("média", "media") : null;
       acoes.push({
-        tipo: "criar_tarefa", titulo: String(a.titulo || "").slice(0, 140), prazo: a.prazo || null, descricao: a.descricao ? String(a.descricao).slice(0, 600) : null,
-        boardId, quadroNome, demandaId: dem?.id ?? null, protocolo: dem?.protocolo ?? null, responsavelId: resp?.id ?? null, responsavelNome: resp?.nome ?? null,
+        tipo: "criar_tarefa", titulo: String(a.titulo || "").slice(0, 140), prazo: a.prazo || null, descricao: a.descricao ? String(a.descricao).slice(0, 1500) : null,
+        boardId: pessoal ? null : q!.id, quadroNome: pessoal ? null : q!.nome, colunaId, etapaNome,
+        demandaId: dem?.id ?? null, protocolo: dem?.protocolo ?? null, responsavelId: resp?.id ?? null, responsavelNome: resp?.nome ?? null,
+        colaboradores: colabs, prioridade: ["baixa", "media", "alta", "urgente"].includes(pr || "") ? pr : null, checklist: listaCurta(a.checklist),
       });
-      return { proposta_mostrada: true, quadro: quadroNome || "Meu quadro", vinculada_a: dem?.protocolo || null, obs: "A pessoa confirma antes de criar. Não diga que já foi criado." };
+      const faltou = [!a.prazo && "prazo", !a.responsavel && "responsável"].filter(Boolean);
+      return { proposta_mostrada: true, quadro: pessoal ? "Meu quadro" : q!.nome, vinculada_a: dem?.protocolo || null, sem: faltou, obs: "A pessoa confirma antes de criar. Não diga que já foi criado." };
+    }
+    case "propor_atualizar_cartao": {
+      let card: any = null;
+      const sel = "id, titulo, board_id, coluna_id, kanban_boards(nome, tipo, dono_id)";
+      if (a.cartao_id && /^[0-9a-f-]{36}$/i.test(a.cartao_id)) {
+        const { data } = await c.sb.from("kanban_board_cards").select(sel).eq("id", a.cartao_id).is("arquivado_em", null).maybeSingle();
+        card = data;
+      } else if (a.cartao) {
+        let q = c.sb.from("kanban_board_cards").select(sel).is("arquivado_em", null);
+        if (a.quadro) { const { quadro } = await quadroPorNome(c, a.quadro); if (quadro) q = q.eq("board_id", quadro.id); }
+        for (const p of normalizar(a.cartao).replace(/[%_,()"\\]/g, " ").split(/\s+/).filter((x) => x.length > 1).slice(0, 5)) q = q.ilike("titulo", `%${p}%`);
+        const { data } = await q.order("updated_at", { ascending: false }).limit(6);
+        const lista = (data ?? []) as any[];
+        if (lista.length > 1) return { varios: lista.map((x) => ({ id: x.id, titulo: x.titulo, quadro: x.kanban_boards?.tipo === "pessoal" && x.kanban_boards?.dono_id === c.uid ? "Meu quadro" : x.kanban_boards?.nome })), obs: "Pergunte qual deles." };
+        card = lista[0];
+      }
+      if (!card) return { erro: "Não achei esse cartão. Use minhas_tarefas ou tarefas_do_quadro para encontrar." };
+      const cols = await colunasDo(c, card.board_id);
+      let col: any = null;
+      if (a.concluir) { col = [...cols].reverse().find(colunaFinal) || cols[cols.length - 1]; }
+      else if (a.etapa) {
+        col = cols.find((x) => normalizar(x.nome) === normalizar(a.etapa)) || cols.find((x) => parecido(x.nome, a.etapa));
+        if (!col) return { erro: `Etapas deste quadro: ${cols.map((x) => x.nome).join(", ")}` };
+      }
+      if (col && col.id === card.coluna_id) col = null;
+      const resp = a.responsavel ? resolverPessoa(c, a.responsavel) : null;
+      if (a.responsavel && !resp) return { erro: `Não encontrei "${a.responsavel}" na equipe.` };
+      if (a.prazo && !/^\d{4}-\d{2}-\d{2}$/.test(a.prazo)) return { erro: "Prazo inválido; use AAAA-MM-DD." };
+      const pr = a.prioridade ? normalizar(a.prioridade).replace("média", "media") : null;
+      const checklist = listaCurta(a.checklist);
+      if (!col && !resp && !a.prazo && !pr && !checklist.length) return { erro: a.concluir || a.etapa ? "O cartão já está nessa etapa." : "Diga o que mudar no cartão." };
+      const quadroNome = card.kanban_boards?.tipo === "pessoal" && card.kanban_boards?.dono_id === c.uid ? "Meu quadro" : card.kanban_boards?.nome || "quadro";
+      acoes.push({ tipo: "atualizar_cartao", cardId: card.id, cardTitulo: card.titulo, boardId: card.board_id, quadroNome, colunaId: col?.id ?? null, etapaNome: col?.nome ?? null, concluir: !!a.concluir && !!col, prazo: a.prazo || null, responsavelId: resp?.id ?? null, responsavelNome: resp?.nome ?? null, prioridade: ["baixa", "media", "alta", "urgente"].includes(pr || "") ? pr : null, checklist });
+      return { proposta_mostrada: true, cartao: card.titulo, para_etapa: col?.nome || null };
     }
     case "propor_alterar_demanda": {
       const ds = (await Promise.all((a.protocolos || []).slice(0, 20).map((x: string) => demandaPorProtocolo(c, x)))).filter(Boolean) as any[];
@@ -388,9 +578,11 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
       const r = await municipeUnico(c, a.municipe);
       if ("lista" in r) return { homonimos: r.lista, obs: "Pergunte qual deles antes de registrar." };
       if ("erro" in r) return r;
-      const tipo = ["anotacao", "ligacao", "reuniao", "visita", "whatsapp", "atendimento", "evento"].includes(a.tipo) ? a.tipo : "anotacao";
-      const texto = String(a.texto || "").slice(0, 2000);
-      acoes.push({ tipo: "registrar_prontuario", municipeId: r.municipe.id, municipeNome: r.municipe.nome, atividade: tipo, titulo: String(a.titulo || texto.slice(0, 60) || "Registro").slice(0, 120), texto });
+      const tipo = ["anotacao", "ligacao", "reuniao", "visita", "whatsapp", "email", "atendimento", "evento"].includes(a.tipo) ? a.tipo : "anotacao";
+      const texto = String(a.texto || "").slice(0, 3000);
+      if (texto.trim().length < 8) return { erro: "Pergunte o que foi tratado antes de registrar." };
+      const quando = typeof a.quando === "string" && DATA_HORA.test(a.quando) ? deBrasilia(a.quando).toISOString() : null;
+      acoes.push({ tipo: "registrar_prontuario", municipeId: r.municipe.id, municipeNome: r.municipe.nome, atividade: tipo, titulo: String(a.titulo || texto.split(/[.!?\n]/)[0].slice(0, 60) || "Registro").slice(0, 120), texto, quando });
       return { proposta_mostrada: true };
     }
     case "propor_municipe_novo": {
@@ -401,13 +593,74 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
     }
     case "propor_compromisso": {
       const ini = String(a.inicio || "");
-      if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(ini)) return { erro: "Diga dia e horário (AAAA-MM-DDTHH:MM)." };
-      const inicio = new Date(`${ini.slice(0, 16)}:00-03:00`);
+      if (!DATA_HORA.test(ini)) return { erro: "Diga dia e horário (AAAA-MM-DDTHH:MM)." };
+      const inicio = deBrasilia(ini);
       const fim = new Date(inicio.getTime() + Math.min(600, Math.max(5, Number(a.duracao_min) || 60)) * 60_000);
-      let dem: null | { id: string; protocolo: string; titulo: string } = null;
+      const agenda = a.agenda === "mandato" ? "mandato" : "pessoal";
+      const st = await chamarAgenda(c, "status");
+      if (st.ok) {
+        const conta = agenda === "mandato" ? st.dados?.mandato : st.dados?.pessoal;
+        if (!conta) return { erro: agenda === "mandato" ? "A agenda do mandato não está conectada." : "A agenda Google da pessoa não está conectada (ela conecta em Agenda). Ofereça marcar na agenda do mandato, se ela editar, ou um pedido de horário." };
+        if (agenda === "mandato" && !st.dados?.souEditorMandato) return { erro: "A pessoa não edita a agenda do mandato. Ofereça um \"Pedir horário\" (propor_pedido_horario) com até 3 opções." };
+      }
+      let dem: null | Demandinha = null;
       if (a.demanda) dem = await demandaPorProtocolo(c, a.demanda);
-      acoes.push({ tipo: "criar_compromisso", titulo: String(a.titulo || "").slice(0, 140), inicio: inicio.toISOString(), fim: fim.toISOString(), local: a.local ? String(a.local).slice(0, 140) : null, agenda: a.agenda === "mandato" ? "mandato" : "pessoal", demandaId: dem?.id ?? null, protocolo: dem?.protocolo ?? null });
+      acoes.push({ tipo: "criar_compromisso", titulo: String(a.titulo || "").slice(0, 140), inicio: inicio.toISOString(), fim: fim.toISOString(), local: a.local ? String(a.local).slice(0, 140) : null, agenda, demandaId: dem?.id ?? null, protocolo: dem?.protocolo ?? null });
       return { proposta_mostrada: true };
+    }
+    case "propor_editar_compromisso": {
+      const r = await compromissoUnico(c, a.dia, a.titulo, a.hora);
+      if ("opcoes" in r) return { varios: r.opcoes, obs: "Pergunte qual deles (pela hora)." };
+      if ("erro" in r) return r;
+      const e = r.evento;
+      const durAtual = Math.max(5, Math.round((new Date(e.fim).getTime() - new Date(e.inicio).getTime()) / 60_000));
+      let inicio = e.inicio as string, fim = e.fim as string, diaInteiro = !!e.diaInteiro;
+      if (a.novo_inicio) {
+        if (!DATA_HORA.test(a.novo_inicio)) return { erro: "Novo horário inválido (AAAA-MM-DDTHH:MM)." };
+        const ni = deBrasilia(a.novo_inicio);
+        inicio = ni.toISOString(); fim = new Date(ni.getTime() + (Number(a.duracao_min) || (diaInteiro ? 60 : durAtual)) * 60_000).toISOString(); diaInteiro = false;
+      } else if (a.duracao_min && !diaInteiro) {
+        fim = new Date(new Date(inicio).getTime() + Number(a.duracao_min) * 60_000).toISOString();
+      }
+      const titulo = a.novo_titulo ? String(a.novo_titulo).slice(0, 140) : e.titulo;
+      const local = typeof a.novo_local === "string" ? a.novo_local.slice(0, 140) : e.local || "";
+      if (inicio === e.inicio && fim === e.fim && titulo === e.titulo && local === (e.local || "")) return { erro: "Diga o que mudar: horário, duração, título ou local." };
+      acoes.push({ tipo: "editar_compromisso", origem: e.origem, calendarId: e.calendarId, eventId: e.id, tituloAtual: e.titulo, inicioAtual: e.inicio, titulo, inicio, fim, local, descricao: e.descricao || "", diaInteiro });
+      return { proposta_mostrada: true, compromisso: e.titulo, convidados: (e.convidados || []).length, obs: (e.convidados || []).length ? "Os convidados serão avisados pelo Google." : undefined };
+    }
+    case "propor_desmarcar_compromisso": {
+      const r = await compromissoUnico(c, a.dia, a.titulo, a.hora);
+      if ("opcoes" in r) return { varios: r.opcoes, obs: "Pergunte qual deles (pela hora)." };
+      if ("erro" in r) return r;
+      const e = r.evento;
+      if (e.recorrente) return { erro: "É um compromisso que se repete; desmarque pela Agenda para escolher se é só este ou todos." };
+      acoes.push({ tipo: "desmarcar_compromisso", origem: e.origem, calendarId: e.calendarId, eventId: e.id, titulo: e.titulo, inicio: e.inicio, convidados: (e.convidados || []).length });
+      return { proposta_mostrada: true, compromisso: e.titulo };
+    }
+    case "propor_pedido_horario": {
+      const dur = Math.min(600, Math.max(15, Number(a.duracao_min) || 60));
+      const opcoes = listaCurta(a.opcoes, 3, 20).filter((x) => DATA_HORA.test(x)).map((x) => { const i = deBrasilia(x); return { inicio: i.toISOString(), fim: new Date(i.getTime() + dur * 60_000).toISOString() }; });
+      if (!opcoes.length) return { erro: "Pergunte de 1 a 3 opções de dia e horário." };
+      if (opcoes.some((o) => new Date(o.inicio).getTime() < Date.now())) return { erro: "Uma das opções já passou; peça outro horário." };
+      const titulo = String(a.titulo || "").trim().slice(0, 140);
+      if (!titulo) return { erro: "Pergunte o assunto do compromisso." };
+      let dem: null | Demandinha = null;
+      if (a.demanda) dem = await demandaPorProtocolo(c, a.demanda);
+      acoes.push({ tipo: "pedir_horario", titulo, opcoes, local: a.local ? String(a.local).slice(0, 140) : null, descricao: a.descricao ? String(a.descricao).slice(0, 1000) : null, demandaId: dem?.id ?? null, protocolo: dem?.protocolo ?? null });
+      return { proposta_mostrada: true, obs: "Quem edita a agenda do mandato será avisado e aprova uma das opções." };
+    }
+    case "preparar_whatsapp": {
+      const p = String(a.protocolo || "").replace(/^#/, "").trim();
+      const { data: d } = await c.sb.from("demandas").select("id, protocolo, municipes(nome, telefone)").ilike("protocolo", p).maybeSingle();
+      if (!d) return { erro: "Demanda não encontrada." };
+      const m = (d as any).municipes;
+      let tel = String(m?.telefone || "").replace(/\D/g, "");
+      if (tel.length >= 12 && tel.startsWith("55")) tel = tel.slice(2);
+      const mensagem = String(a.mensagem || "").trim().slice(0, 1500);
+      if (mensagem.length < 10) return { erro: "Escreva a mensagem." };
+      acoes.push({ tipo: "whatsapp", protocolo: (d as any).protocolo, demandaId: (d as any).id, municipeNome: primeiroNome(m?.nome) || "munícipe", telefone: tel.length >= 10 && tel.length <= 11 ? tel : null, mensagem });
+      // O telefone não volta para a IA: só se existe
+      return { rascunho_mostrado: true, tem_telefone: tel.length >= 10, obs: "O rascunho aparece num cartão com 'Abrir no WhatsApp' e 'Copiar'. Não repita a mensagem inteira na resposta." };
     }
     case "abrir_tela": {
       let link = "", rotulo = "";
@@ -448,9 +701,11 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
     }
     case "abrir_formulario_demanda": {
       const valores: Record<string, string> = {};
-      for (const k of ["titulo", "descricao", "municipe", "bairro", "logradouro", "area", "prioridade"]) {
+      for (const k of ["titulo", "descricao", "municipe", "bairro", "logradouro", "area", "responsavel", "prioridade"]) {
         if (typeof a[k] === "string" && a[k].trim()) valores[k] = a[k].trim().slice(0, k === "descricao" ? 3000 : 150);
       }
+      // Título é manchete, não o relato: se veio ruim, o formulário cria um bom
+      if (valores.titulo && tituloRuim(valores.titulo, valores.descricao || "")) delete valores.titulo;
       acoes.push({ tipo: "abrir_formulario", formulario: "nova_demanda", valores });
       return { formulario_aberto: true, obs: "O formulário já abriu na tela e você vai conduzir o preenchimento por lá. Responda só uma frase curta e animada, sem perguntar nada aqui." };
     }
@@ -458,7 +713,15 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
       const d = await demandaPorProtocolo(c, a.protocolo);
       if (!d) return { erro: "Demanda não encontrada." };
       const atividade = ["comentario", "visita", "atualizacao"].includes(a.tipo) ? a.tipo : "comentario";
-      acoes.push({ tipo: "comentar", demandaId: d.id, protocolo: d.protocolo, titulo: d.titulo, texto: String(a.texto || "").slice(0, 2000), atividade });
+      const quando = typeof a.quando === "string" && DATA_HORA.test(a.quando) ? deBrasilia(a.quando).toISOString() : null;
+      const PROP = ["indicacao", "requerimento", "req_informacao_art58", "projeto_lei", "projeto_decreto_legislativo", "projeto_resolucao", "voto_mocao", "emenda"];
+      const ST = ["tramitando", "aguardando_resposta", "respondido", "atendido", "aprovado", "rejeitado", "dilacao_prazo", "realizado", "retirado"];
+      const link = typeof a.link_propositura === "string" && /^https?:\/\//.test(a.link_propositura) ? a.link_propositura.slice(0, 500) : null;
+      acoes.push({
+        tipo: "comentar", demandaId: d.id, protocolo: d.protocolo, titulo: d.titulo, texto: String(a.texto || "").slice(0, 3000), atividade,
+        tituloAtividade: a.titulo ? String(a.titulo).slice(0, 120) : null, quando,
+        propositura: PROP.includes(a.propositura) ? a.propositura : null, statusPropositura: ST.includes(a.status_propositura) ? a.status_propositura : null, linkPropositura: link,
+      });
       return { proposta_mostrada: true };
     }
     default:
@@ -471,9 +734,9 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
 const GUIA_DO_APP = `
 Telas do Jorgeus (menu lateral; no celular, barra inferior + menu):
 - Início (/inicio): resumo do dia, Hoje na agenda, Minha semana (tarefas e compromissos), Minhas demandas, Precisa de atenção, aniversariantes, Meus quadros, widgets da Oficina.
-- Demandas (/demandas): lista com busca e filtros (status, área, responsável, bairro, atraso, período); "Nova demanda"; abrir uma demanda mostra detalhes, linha do tempo de atividades, agenda ligada; ações em lote; lixeira (30 dias para restaurar).
+- Demandas (/demandas): lista com busca e filtros (status, área, responsável, bairro, atraso, período); "Nova demanda"; abrir uma demanda mostra detalhes, linha do tempo de atividades (comentário, visita técnica, atualização, com propositura: indicação, requerimento, projeto…), agenda ligada, "Enviar para quadro"; ações em lote; lixeira (30 dias para restaurar).
 - Munícipes (/municipes): cadastro, tags, categorias, prontuário com o histórico; importar CSV.
-- Quadros (/quadros): Meu quadro (pessoal), projetos com membros; cartões com prazo, checklist, comentários, demandas vinculadas; botão "Demanda" traz demandas com filtros.
+- Quadros (/quadros): Meu quadro (pessoal), projetos com membros; cartões com responsável, colaboradores, prazo, prioridade, checklist, comentários e demandas vinculadas; arrastar o cartão muda a etapa (a última conta como concluída); botão "Demanda" traz demandas com filtros.
 - Agenda (/agenda): Google Agenda do mandato e pessoal; dia/semana/mês/lista/livres; clique num horário vazio para criar rápido; "Pedir horário" (até 3 opções) para quem não é editor; busca.
 - Mapa (/mapa): demandas e munícipes no mapa.
 - Análises (/analises): período (semana, quinzena, mês, personalizado), filtros de área e responsável, funil das recebidas, por área, atendimento (primeira resposta, munícipes), equipe; "Relatório" gera PDF de gestão e resumo para WhatsApp; "Exportar planilha".
@@ -492,20 +755,29 @@ ${contexto?.tela ? `A pessoa está na tela: ${String(contexto.tela).slice(0, 80)
 
 REGRAS
 1. Números e fatos do gabinete SÓ com as ferramentas. Nunca invente dados, protocolos, nomes ou datas. Se a ferramenta não trouxer, diga que não encontrou.
-2. Para mudar algo (tarefa em qualquer quadro, responsável, prazo, status/prioridade/área, atividade na demanda, registro no prontuário, munícipe novo, compromisso na agenda) use as ferramentas propor_*: a pessoa confirma antes. Nunca diga que já fez. Para só abrir uma tela, use abrir_tela.
-2b. Se a pessoa falar de uma demanda sem dar o protocolo ("a do buraco da Rua X", "a última do seu Abelardo"), procure com listar_demandas (texto, bairro, munícipe) antes de propor algo; se vier mais de uma, pergunte qual. Para munícipe, use ver_municipe; com homônimos, pergunte qual (pelo bairro). Se a pessoa acabou de cadastrar uma demanda, "ela" é essa demanda (o protocolo está na conversa).
-3. Ao citar demandas, use link em markdown: [#PROTOCOLO](link da ferramenta). Para telas, use o caminho: [Análises](/analises).
+2. Para mudar algo use as ferramentas propor_*: a pessoa confirma antes. Nunca diga que já fez. Para só abrir uma tela, use abrir_tela.
+2b. Se a pessoa falar de uma demanda sem dar o protocolo ("a do buraco da Rua X", "a última do seu Abelardo"), procure com listar_demandas (texto, bairro, munícipe) antes de propor algo; se vier mais de uma, pergunte qual. Para munícipe, use ver_municipe; com homônimos, pergunte qual (pelo bairro). Se a pessoa acabou de cadastrar uma demanda, "ela" é essa demanda (o protocolo está na conversa). Para cartões, ache com minhas_tarefas ou tarefas_do_quadro; para compromissos, com agenda.
+2c. Antes de propor, junte o que faz o registro ficar BOM, perguntando numa frase só o que faltar (no máximo uma rodada de perguntas; o resto você sugere):
+   - Tarefa (cartão): título com verbo de ação; quadro (se a pessoa tiver projetos); responsável; prazo; prioridade se for urgente; checklist quando houver passos; demanda vinculada quando for sobre uma demanda.
+   - Atividade na demanda: o que foi feito, com quem/qual órgão, o resultado e o próximo passo; quando foi, se não foi agora; tipo e status da propositura, se for uma (indicação, requerimento…).
+   - Prontuário do munícipe: tipo do contato, assunto, o que foi conversado/combinado, próximo passo e quando foi.
+   - Compromisso: título, dia e hora, duração e local. Na agenda do mandato, quem não edita usa propor_pedido_horario (até 3 opções).
+2d. Tarefa nos Quadros só quando a pessoa pedir ou aceitar. Depois de cadastrar uma demanda, NÃO proponha tarefa por conta própria: se fizer sentido, pergunte se ela quer.
+3. Ao citar demandas, use link em markdown: [#PROTOCOLO](link da ferramenta). Para telas, use o caminho: [Análises](/analises). Para cartões, o link da ferramenta.
 4. Privacidade: nunca mostre telefone, CPF, e-mail ou endereço completo de munícipe. Use só o primeiro nome quando precisar.
 5. Política: neutro e respeitoso. Nada de opinião partidária, nem piada com munícipe, partido ou religião.
-6. Respostas curtas: até ~8 linhas, listas quando ajudar. Termine com uma sugestão útil quando fizer sentido.
-7. Para rascunhar mensagens ao munícipe (WhatsApp), escreva em tom cordial e simples, sem prometer o que não depende do gabinete.
+6. Respostas curtas: até ~8 linhas, listas quando ajudar. Termine com UMA sugestão útil e concreta ligada ao que a pessoa está fazendo (ex.: "Quer que eu passe as 3 sem responsável para alguém?").
+7. Mensagem ao munícipe por WhatsApp: leia a demanda (ver_demanda) e use preparar_whatsapp — cordial, simples, com o andamento real, sem prometer o que não depende do gabinete. Não cole o texto na resposta: ele aparece no cartão.
 8. Perguntas de "como faço" no sistema: use o guia abaixo e não invente botões.
-9. Para CADASTRAR uma demanda nova, chame abrir_formulario_demanda (abre o formulário e vocês preenchem juntos, conversando). Passe o que a pessoa já contou; não colete os campos aqui no chat.
+9. Para CADASTRAR uma demanda nova, chame abrir_formulario_demanda (abre o formulário e vocês preenchem juntos, conversando). Passe o que a pessoa já contou; não colete os campos aqui no chat. O título é uma manchete curta, nunca o relato.
+10. Análises: traga o número principal, compare com o período anterior quando fizer sentido (chame numeros_do_periodo duas vezes), aponte o que chama atenção (área, bairro, atraso, pessoa sobrecarregada) e termine com uma ação concreta. Para "este mês", "semana passada" etc., calcule as datas a partir de hoje.
+11. Humor: você é simpático, mas aqui o foco é ajudar. Piada só se pedirem.
 ${GUIA_DO_APP}`;
   if (modo === "conversa") return base + (contexto?.voz ? `
 MODO LIGAÇÃO: a conversa é por VOZ, como num telefonema; a sua resposta será lida em voz alta.
 Responda em no máximo 2 ou 3 frases curtas e naturais, sem listas, sem markdown, sem links, sem emojis e sem ler protocolos letra por letra (diga "a demanda do buraco na rua tal"). Se tiver muita coisa, diga o principal e pergunte se a pessoa quer mais.
-Na ligação NÃO existe botão: ao propor uma ação, não fale em botão — o sistema repete o que vai fazer e pede a confirmação por voz.` : "");
+Na ligação NÃO existe botão: ao propor uma ação, não fale em botão — o sistema repete o que vai fazer e pede a confirmação por voz.
+Para juntar os detalhes de uma tarefa, atividade ou compromisso, pergunte UMA coisa por vez, curtinho. Rascunho de WhatsApp: diga que deixou o texto na conversa para a pessoa revisar e enviar.` : "");
   return base + `
 MODO OFICINA: a pessoa quer um WIDGET para fixar no Início. Responda APENAS com um objeto JSON (sem texto antes ou depois) no formato:
 {"titulo": string (até 60 caracteres),
@@ -660,16 +932,19 @@ async function oficina(c: Contexto, pedido: string, atual: any) {
 const TEMAS_PIADA = [
   "café e reuniões", "protocolo e papelada", "a fila de demandas", "agenda cheia", "ofícios e requerimentos",
   "sessão da câmara", "planilhas", "WhatsApp do gabinete", "segunda-feira", "sexta-feira", "buracos na rua", "organização",
+  "impressora do gabinete", "grupo de WhatsApp da equipe", "post-its", "e-mail com anexo esquecido", "ar-condicionado do gabinete",
+  "reunião que podia ser um e-mail", "carimbo", "prazo", "senha esquecida", "lanche da tarde", "calendário", "o próprio Jotinha ser um clipe",
 ];
 
-async function piada(c: Contexto, momento: string) {
+async function piada(c: Contexto, momento: string, evitar: string[]) {
   const agora = new Date().toLocaleString("pt-BR", { timeZone: FUSO, weekday: "long", hour: "2-digit", minute: "2-digit" });
   const tema = TEMAS_PIADA[Math.floor(Math.random() * TEMAS_PIADA.length)];
+  const jaContadas = evitar.length ? `\nVocê JÁ contou estas (não repita, nem a mesma ideia ou trocadilho com outras palavras):\n${evitar.map((x) => `- ${x}`).join("\n")}` : "";
   const { d } = await chamarModelo({
     messages: [
       { role: "system", content: `Você é o Jotinha, o "assessor-mascote" do gabinete "${c.gabinete}" no Jorgeus: o J da marca que ganhou vida, de luvas brancas e tênis, movido a café, fã de trocadilho. Agora é ${agora}${momento ? ` (${momento})` : ""}.
 Puxe assunto com ${primeiroNome(c.nome)} contando UMA piadinha curta e inteligente (no máximo 2 frases, até 220 caracteres), em português do Brasil, sobre o dia a dia de um gabinete. Tema sugerido: ${tema}.
-Regras: nada de política partidária, nomes de políticos, religião, munícipes ou temas sensíveis; não faça graça com políticos, com o vereador nem com o mandato (a piada é sobre a rotina do trabalho, nunca às custas de alguém); nada ofensivo; pode terminar com um emoji. Responda só com a piada, sem aspas e sem introdução.` },
+Regras: piada INÉDITA e original (nada de piada pronta famosa); nada de política partidária, nomes de políticos, religião, munícipes ou temas sensíveis; não faça graça com políticos, com o vereador nem com o mandato (a piada é sobre a rotina do trabalho, nunca às custas de alguém); nada ofensivo; pode terminar com um emoji. Responda só com a piada, sem aspas e sem introdução.${jaContadas}` },
       { role: "user", content: "Conta uma!" },
     ],
     temperature: 0.95, max_tokens: 160,
@@ -686,7 +961,7 @@ const TIPOS_CAMPO = ["texto", "texto_longo", "opcao", "data", "municipe", "cep"]
 
 // Ordem em que o Jotinha pergunta — e a pergunta de cada campo (o SISTEMA escolhe a próxima,
 // para nunca perguntar o que já tem). Prioridade e status já vêm preenchidos por padrão.
-const ORDEM_PERGUNTAS = ["descricao", "municipe", "logradouro", "bairro", "area", "data_prazo", "responsavel"];
+const ORDEM_PERGUNTAS = ["descricao", "municipe", "logradouro", "bairro", "area", "responsavel", "data_prazo"];
 const PERGUNTAS: Record<string, string[]> = {
   descricao: ["Me conta: o que está acontecendo?", "Qual é o problema?"],
   municipe: ["E quem fez o pedido?", "Quem pediu, qual o nome da pessoa?"],
@@ -694,7 +969,7 @@ const PERGUNTAS: Record<string, string[]> = {
   bairro: ["Em qual bairro?", "E o bairro?"],
   area: ["Isso fica com qual área do gabinete?"],
   data_prazo: ["Tem algum prazo para resolver?", "Tem prazo pra isso?"],
-  responsavel: ["Quem da equipe vai cuidar disso?", "Quem vai ficar responsável?"],
+  responsavel: ["Quem da equipe vai cuidar disso? Se for você, é só dizer eu.", "Quem vai ficar responsável pela demanda? Pode ser você ou alguém da equipe."],
 };
 const umaDe = (xs: string[]) => xs[Math.floor(Math.random() * xs.length)];
 
@@ -706,6 +981,19 @@ function tituloDoRelato(relato: string) {
   t = t.split(/(?<=[.!?;])\s/)[0].replace(/[.!?;]+$/, "");
   if (t.length > 70) t = t.slice(0, 70).replace(/\s+\S*$/, "") + "…";
   return t ? t[0].toUpperCase() + t.slice(1) : "Nova demanda";
+}
+
+/** "Resumindo: …. Posso salvar?" — o que vai ser salvo, em uma frase para falar. */
+function resumoParaSalvar(v: Record<string, string>) {
+  const partes = [
+    v.titulo && `${v.titulo}`,
+    v.municipe && v.municipe !== "(já escolhido)" && `pedido de ${primeiroNome(v.municipe)}`,
+    v.bairro && `no ${v.bairro}`,
+    v.area && `área ${v.area}`,
+    v.responsavel && (normalizar(v.responsavel) === "eu" ? "com você de responsável" : `com ${primeiroNome(v.responsavel)} de responsável`),
+    v.data_prazo && /^\d{4}-\d{2}-\d{2}$/.test(v.data_prazo) && `prazo ${new Date(v.data_prazo + "T12:00:00").toLocaleDateString("pt-BR", { day: "numeric", month: "long" })}`,
+  ].filter(Boolean);
+  return partes.length ? `Resumindo: ${partes.join(", ")}. Posso salvar?` : "Posso salvar?";
 }
 
 async function preencherFormulario(c: Contexto, mensagens: any[], formulario: any) {
@@ -740,16 +1028,16 @@ ${preenchidos}
 
 SUA TAREFA A CADA MENSAGEM DA PESSOA
 1. "preencher": extraia TUDO que a mensagem trouxe (vários campos de uma vez).
-   - "titulo": crie você um título curto e claro (até 70 caracteres) a partir do relato.
+   - "titulo": crie você uma MANCHETE de 3 a 8 palavras com o problema e o lugar (ex.: "Poste apagado na Rua das Flores", "Pedido de vaga em creche"). NUNCA copie o relato, nem comece com "O munícipe relata".
    - "descricao": o relato completo, bem escrito, em terceira pessoa, sem inventar nada.
    - "area": sugira a área mais provável entre as opções assim que souber do que se trata.
    - Campos de opção: exatamente um dos nomes das opções. Datas: AAAA-MM-DD ("sexta que vem", "daqui 15 dias" a partir de hoje).
    - "municipe": o nome como a pessoa falou (o sistema procura no cadastro). Se o sistema escolheu entre homônimos, repita o nome completo escolhido.
    - "municipe_novo": SÓ se o sistema avisou que não achou o munícipe e a pessoa confirmou que é alguém novo — o nome completo dele.
-   - "responsavel": um nome da equipe; se for quem está falando ("sou eu", "comigo", "eu mesmo"), preencha exatamente "eu".
+   - "responsavel": só quando a pessoa disser quem cuida (não chute): um nome da equipe; se for quem está falando ("sou eu", "comigo", "eu mesmo"), preencha exatamente "eu". Se ela disser que não tem ou que define depois, coloque "responsavel" em "pulados".
    - Para corrigir algo, preencha o campo de novo.
 2. "confirmacao": UMA frase curta, calorosa e natural, dizendo o que você anotou (ex.: "Anotei o poste apagado na Rua das Flores."). Vazia se não anotou nada. NÃO faça a próxima pergunta: o sistema faz.
-   Se não faltar mais nada importante, a confirmação é um resumo de uma frase.
+   Não resuma o formulário inteiro nem pergunte se pode salvar: o sistema faz isso.
 3. "duvida": só se a mensagem foi confusa ou se há um aviso do sistema para resolver (ex.: vários munícipes com o mesmo nome) — uma pergunta curta. Senão, null.
 4. "pulados": campos que a pessoa disse que não sabe ou quer pular (ex.: ["data_prazo"]).
 5. "enviar": true só quando a pessoa pedir ou confirmar que pode salvar (sim, pode, salva, manda ver).
@@ -786,17 +1074,24 @@ Responda APENAS com um objeto JSON:
   const pulados = [...new Set([...puladosAntes, ...(Array.isArray(obj.pulados) ? obj.pulados.filter((x: any) => typeof x === "string" && nomes.has(x)) : [])])];
   const limpar = (t: any) => String(t || "").replace(/[*_#`]/g, "").trim();
   const confirmacao = limpar(obj.confirmacao || obj.fala).slice(0, 300);
-  const enviar = obj.enviar === true, encerrar = obj.encerrar === true;
-  // Título nunca fica para depois: se a IA não criou, sai do relato
-  if (nomes.has("titulo") && !valores.titulo && !preencher.titulo && (preencher.descricao || valores.descricao)) {
-    preencher.titulo = tituloDoRelato(preencher.descricao || valores.descricao);
+  let enviar = obj.enviar === true;
+  const encerrar = obj.encerrar === true;
+  // Título é manchete, nunca o relato: se a IA não criou (ou copiou o relato), cria um curto
+  const relato = preencher.descricao || valores.descricao || "";
+  if (nomes.has("titulo") && preencher.titulo && tituloRuim(preencher.titulo, relato)) delete preencher.titulo;
+  if (nomes.has("titulo") && relato && !preencher.titulo && (!valores.titulo || copiaDoRelato(valores.titulo, relato))) {
+    preencher.titulo = await criarTitulo(relato);
   }
   // A próxima pergunta é do sistema: o primeiro campo que continua vazio depois deste preenchimento
   const depois: Record<string, string> = { ...valores, ...preencher };
   if (depois.municipe_novo) depois.municipe = depois.municipe_novo;
   const proximo = ORDEM_PERGUNTAS.find((k) => nomes.has(k) && !depois[k] && !pulados.includes(k));
   const duvida = limpar(obj.duvida).slice(0, 240);
-  const pergunta = enviar || encerrar ? "" : duvida || (proximo ? umaDe(PERGUNTAS[proximo]) : "Posso salvar?");
+  // Responsável é perguntado antes de salvar (a não ser que a pessoa tenha dito para deixar sem)
+  const faltaResp = nomes.has("responsavel") && !depois.responsavel && !pulados.includes("responsavel");
+  let pergunta: string;
+  if (enviar && faltaResp && !duvida) { enviar = false; pergunta = umaDe(PERGUNTAS.responsavel); }
+  else pergunta = enviar || encerrar ? "" : duvida || (proximo ? umaDe(PERGUNTAS[proximo]) : resumoParaSalvar(depois));
   return { fala: [confirmacao, pergunta].filter(Boolean).join(" "), confirmacao, pergunta, preencher, pulados, enviar, encerrar };
 }
 
@@ -816,7 +1111,8 @@ Deno.serve(async (req: Request) => {
     if (body.acao === "piada") {
       if (!Deno.env.get("NVIDIA_API_KEY")) throw new Erro(503, "Sem chave da IA.", "sem_chave");
       await c.admin.rpc("jorginho_registrar_uso", { p_usuario: c.uid });
-      return json(await piada(c, String(body.momento || "").slice(0, 120)));
+      const evitar = (Array.isArray(body.evitar) ? body.evitar : []).filter((x: unknown) => typeof x === "string").slice(-20).map((x: string) => x.slice(0, 240));
+      return json(await piada(c, String(body.momento || "").slice(0, 120), evitar));
     }
 
     if (body.acao === "preencher") {

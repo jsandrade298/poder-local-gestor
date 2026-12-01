@@ -4,17 +4,26 @@ import type { ReceitaWidget } from "@/components/jorginho/widgets/receita";
 
 /** Chamadas à função `jorginho` (o servidor fala com a IA e com o banco). */
 
+type Demandinha = { id: string; protocolo: string; titulo: string };
 export type AcaoJorginho =
-  | { tipo: "criar_tarefa"; titulo: string; prazo?: string | null; descricao?: string | null; boardId?: string | null; quadroNome?: string | null; demandaId?: string | null; protocolo?: string | null; responsavelId?: string | null; responsavelNome?: string | null }
-  | { tipo: "alterar_demanda"; demandas: { id: string; protocolo: string; titulo: string }[]; status?: { slug: string; nome: string }; prioridade?: string; area?: { id: string; nome: string } }
-  | { tipo: "registrar_prontuario"; municipeId: string; municipeNome: string; atividade: string; titulo: string; texto: string }
+  | { tipo: "criar_tarefa"; titulo: string; prazo?: string | null; descricao?: string | null; boardId?: string | null; quadroNome?: string | null; colunaId?: string | null; etapaNome?: string | null; demandaId?: string | null; protocolo?: string | null; responsavelId?: string | null; responsavelNome?: string | null; colaboradores?: { id: string; nome: string }[]; prioridade?: string | null; checklist?: string[] }
+  /** Concluir/mover um cartão, mudar prazo, responsável, prioridade ou incluir checklist */
+  | { tipo: "atualizar_cartao"; cardId: string; cardTitulo: string; boardId: string; quadroNome: string; colunaId?: string | null; etapaNome?: string | null; concluir?: boolean; prazo?: string | null; responsavelId?: string | null; responsavelNome?: string | null; prioridade?: string | null; checklist?: string[] }
+  | { tipo: "alterar_demanda"; demandas: Demandinha[]; status?: { slug: string; nome: string }; prioridade?: string; area?: { id: string; nome: string } }
+  | { tipo: "registrar_prontuario"; municipeId: string; municipeNome: string; atividade: string; titulo: string; texto: string; quando?: string | null }
   | { tipo: "criar_municipe"; nome: string; bairro?: string | null }
   | { tipo: "criar_compromisso"; titulo: string; inicio: string; fim: string; local?: string | null; agenda: "pessoal" | "mandato"; demandaId?: string | null; protocolo?: string | null }
+  | { tipo: "editar_compromisso"; origem: "pessoal" | "mandato"; calendarId: string; eventId: string; tituloAtual: string; inicioAtual: string; titulo: string; inicio: string; fim: string; local: string; descricao: string; diaInteiro: boolean }
+  | { tipo: "desmarcar_compromisso"; origem: "pessoal" | "mandato"; calendarId: string; eventId: string; titulo: string; inicio: string; convidados: number }
+  /** "Pedir horário" na agenda do mandato (quem não edita) */
+  | { tipo: "pedir_horario"; titulo: string; opcoes: { inicio: string; fim: string }[]; local?: string | null; descricao?: string | null; demandaId?: string | null; protocolo?: string | null }
+  /** Rascunho de WhatsApp: não muda nada; a pessoa revisa, copia ou abre no WhatsApp */
+  | { tipo: "whatsapp"; protocolo: string; demandaId: string; municipeNome: string; telefone: string | null; mensagem: string }
   /** Abre uma tela (não muda nada: executa na hora) */
   | { tipo: "navegar"; link: string; rotulo: string }
-  | { tipo: "mudar_responsavel"; demandas: { id: string; protocolo: string; titulo: string }[]; pessoaId: string; pessoaNome: string }
+  | { tipo: "mudar_responsavel"; demandas: Demandinha[]; pessoaId: string; pessoaNome: string }
   | { tipo: "mudar_prazo"; demandaId: string; protocolo: string; titulo: string; prazo: string }
-  | { tipo: "comentar"; demandaId: string; protocolo: string; titulo: string; texto: string; atividade?: string }
+  | { tipo: "comentar"; demandaId: string; protocolo: string; titulo: string; texto: string; atividade?: string; tituloAtividade?: string | null; quando?: string | null; propositura?: string | null; statusPropositura?: string | null; linkPropositura?: string | null }
   /** Abre o formulário na tela e o Jotinha preenche junto (não salva nada sozinho) */
   | { tipo: "abrir_formulario"; formulario: "nova_demanda"; valores?: Record<string, string> };
 
@@ -42,7 +51,7 @@ export const pedirWidget = (pedido: string, atual?: ReceitaWidget | null) =>
   chamar<{ receita: ReceitaWidget; uso?: { hoje: number; limite: number } }>("oficina", { pedido, atual: atual ?? undefined });
 
 /** Piadinha para o Jotinha puxar assunto sozinho. */
-export const pedirPiada = (momento: string) => chamar<{ piada: string }>("piada", { momento });
+export const pedirPiada = (momento: string, evitar: string[] = []) => chamar<{ piada: string }>("piada", { momento, evitar });
 
 /** Uma rodada do preenchimento conversado: a IA diz o que falar e o que preencher. */
 export const pedirPreenchimento = (

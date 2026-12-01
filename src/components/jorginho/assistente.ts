@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { pedirPreenchimento } from "@/hooks/useJorginho";
-import { acoesPendentes, confirmarAcao, enviarNaConversa } from "./conversa";
+import { acoesPendentes, confirmarAcao, enviarNaConversa, pedidoDeTarefa } from "./conversa";
 import { falaDaAcao } from "./acoes";
 import { formularioAtual, ouvirFormulario } from "./formulario";
 import { falar, mensagemErroVoz, ouvir, ondeOuve, pararFala, podeOuvir, prepararReconhecimento, type Escuta } from "./voz";
@@ -114,6 +114,8 @@ function pensarAlto(g: number) {
 
 /** Ações que o Jotinha propôs na ligação e esperam um "sim" falado */
 let aguardando: { msgId: string; idx: number[] } | null = null;
+/** Acabou de cadastrar uma demanda e perguntou se quer uma tarefa vinculada (protocolo) */
+let perguntouTarefa: string | null = null;
 const normalizarFala = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
 function sinal(t: string): "sim" | "nao" | null {
   const n = normalizarFala(t);
@@ -123,6 +125,14 @@ function sinal(t: string): "sim" | "nao" | null {
 }
 
 async function turnoConversa(texto: string, g: number) {
+  // "Quer uma tarefa vinculada à demanda?": só cria se a pessoa quiser
+  if (perguntouTarefa) {
+    const protocolo = perguntouTarefa;
+    perguntouTarefa = null;
+    const s = sinal(texto);
+    if (s === "nao") { await dizer("Beleza, sem tarefa. Mais alguma coisa?", g); esperarResposta(g); return; }
+    if (s === "sim") texto = `${pedidoDeTarefa(protocolo)} ${texto}`;
+  }
   // Resposta a uma confirmação por voz
   if (aguardando) {
     const p = aguardando;
@@ -255,6 +265,7 @@ export async function ligarParaJotinha() {
   silencios = 0;
   despedindo = false;
   aguardando = null;
+  perguntouTarefa = null;
   prepararReconhecimento();
   definir({ ...INICIAL, ativo: true, modo: "conversa", voz: true, inicio: Date.now(), fase: "falando" });
   await dizer("Oi! Tô na linha. Pode falar.", g);
@@ -311,21 +322,24 @@ function pararTudo() { escuta?.parar(); escuta = null; pararFala(); }
 export function encerrarAssistente() {
   geracao += 1;
   aguardando = null;
+  perguntouTarefa = null;
   pararTudo();
   definir({ ...INICIAL });
 }
 
 // Formulário salvo: comemora e volta para a conversa (numa ligação) ou encerra
 if (typeof window !== "undefined") {
-  window.addEventListener("jotinha:formulario-salvo", () => {
+  window.addEventListener("jotinha:formulario-salvo", (e) => {
     if (!estado.ativo) return;
     const g = geracao;
+    const protocolo = String((e as CustomEvent).detail?.protocolo || "");
     despedindo = true;
     (async () => {
       if (estado.voz) {
-        await dizer("Prontinho! Demanda cadastrada. Quer mais alguma coisa?", g);
+        await dizer(protocolo ? "Prontinho! Demanda cadastrada. Quer que eu crie uma tarefa nos Quadros vinculada a ela?" : "Prontinho! Demanda cadastrada. Quer mais alguma coisa?", g);
         if (g !== geracao) return;
         despedindo = false;
+        perguntouTarefa = protocolo || null;
         definir({ modo: "conversa", minimizada: false });
         esperarResposta(g);
       } else {
