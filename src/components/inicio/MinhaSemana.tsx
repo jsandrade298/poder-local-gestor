@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CalendarClock, Check, ChevronDown, ChevronRight, Link2, ListTodo, Plus } from "lucide-react";
+import { CalendarClock, Check, CheckSquare, ChevronDown, ChevronRight, Link2, ListTodo, Plus } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,13 +12,16 @@ import { supabase } from "@/integrations/supabase/client";
 import { garantirQuadroPessoal } from "@/hooks/useQuadros";
 import type { ItemTarefa, AgendaResumo } from "@/hooks/useInicioData";
 import { cn } from "@/lib/utils";
+import { CartaoNoInicio, ChecklistRapido } from "./CartaoNoInicio";
 
 /**
  * "Minha semana" — o que é meu para fazer e onde preciso estar.
  * Duas colunas, para uma não empurrar a outra para fora da tela:
  *  - Tarefas: os cartões comigo em qualquer quadro, por prazo (atrasadas,
  *    hoje, amanhã…). Concluir é um toque (vai para a etapa final, com
- *    "desfazer"); criar uma tarefa também.
+ *    "desfazer"); criar uma tarefa também. Tocar na tarefa abre o cartão
+ *    inteiro ali mesmo (detalhes, checklist, comentários); o contador do
+ *    checklist abre os itens para marcar sem sair da lista.
  *  - Próximos compromissos: a agenda dos próximos dias, por dia e compacta
  *    (hoje fica na faixa "Hoje na agenda", no topo do Início).
  */
@@ -86,6 +89,29 @@ export function MinhaSemana({
   const [novo, setNovo] = useState("");
   const [novoPrazo, setNovoPrazo] = useState("");
   const [criando, setCriando] = useState(false);
+  /** Cartão aberto na gaveta / checklist aberto na lista */
+  const [aberto, setAberto] = useState<ItemTarefa | null>(null);
+  const [checklistAberto, setChecklistAberto] = useState<string | null>(null);
+
+  // Checklist de cada tarefa (feito/total), para o contador na lista
+  const ids = useMemo(() => (tarefas.data || []).map((t) => t.id).sort(), [tarefas.data]);
+  const { data: checklists = {} } = useQuery({
+    queryKey: ["board-card-counts", "inicio", ids],
+    enabled: ids.length > 0,
+    staleTime: 30_000,
+    queryFn: async () => {
+      const r: Record<string, { total: number; feitos: number }> = {};
+      for (let i = 0; i < ids.length; i += 200) {
+        const { data, error } = await supabase.from("kanban_board_card_checklist").select("card_id, concluido").in("card_id", ids.slice(i, i + 200));
+        if (error) throw error;
+        (data || []).forEach((x: any) => {
+          const c = (r[x.card_id] ||= { total: 0, feitos: 0 });
+          c.total += 1; if (x.concluido) c.feitos += 1;
+        });
+      }
+      return r;
+    },
+  });
 
   const recarregar = () => {
     qc.invalidateQueries({ queryKey: ["inicio-minhas-tarefas"] });
@@ -228,13 +254,17 @@ export function MinhaSemana({
                       </button>
                       {!recolhido && (
                         <div className="divide-y">
-                          {visiveis.map((t) => (
-                            <div key={t.id} className="flex items-center gap-3 rounded-md px-2 py-1.5 -mx-2 hover:bg-muted/60 group">
+                          {visiveis.map((t) => {
+                            const ck = checklists[t.id];
+                            const ckAberto = checklistAberto === t.id;
+                            return (
+                            <div key={t.id} className="-mx-2">
+                            <div className="flex items-center gap-3 rounded-md px-2 py-1.5 hover:bg-muted/60 group">
                               <button type="button" onClick={() => concluir(t)} aria-label={`Concluir ${t.titulo}`} title="Concluir"
                                 className="h-5 w-5 shrink-0 rounded-full border-2 border-muted-foreground/40 grid place-items-center hover:border-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950">
                                 <Check className="h-3 w-3 text-emerald-600 opacity-0 group-hover:opacity-100 dark:text-emerald-400" />
                               </button>
-                              <Link to={t.link} className="min-w-0 flex-1 py-0.5">
+                              <button type="button" onClick={() => setAberto(t)} className="min-w-0 flex-1 py-0.5 text-left" title="Abrir a tarefa">
                                 <p className="text-sm truncate">{t.titulo}</p>
                                 <p className="text-[11px] text-muted-foreground truncate flex items-center gap-1.5">
                                   <span className="truncate">{t.origem}{!t.souResponsavel ? " · colaborando" : ""}</span>
@@ -242,7 +272,15 @@ export function MinhaSemana({
                                     <span key={p} className="inline-flex items-center gap-0.5 text-primary shrink-0"><Link2 className="h-3 w-3" />#{p}</span>
                                   ))}
                                 </p>
-                              </Link>
+                              </button>
+                              {ck && ck.total > 0 && (
+                                <button type="button" onClick={() => setChecklistAberto(ckAberto ? null : t.id)} aria-expanded={ckAberto}
+                                  title={ckAberto ? "Fechar o checklist" : "Ver o checklist"}
+                                  className={cn("inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[11px] tabular-nums hover:bg-background",
+                                    ck.feitos === ck.total ? "border-emerald-300 text-emerald-700 dark:text-emerald-400" : "text-muted-foreground", ckAberto && "bg-background")}>
+                                  <CheckSquare className="h-3 w-3" /> {ck.feitos}/{ck.total}
+                                </button>
+                              )}
                               {t.data_prazo && (
                                 <span className={cn("text-[11px] shrink-0",
                                   g === "atrasadas" ? "text-destructive" : g === "hoje" || g === "amanha" ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground")}>
@@ -250,7 +288,10 @@ export function MinhaSemana({
                                 </span>
                               )}
                             </div>
-                          ))}
+                            {ckAberto && <div className="mb-1 ml-9 mr-2 rounded-md border bg-muted/30 px-1"><ChecklistRapido cardId={t.id} /></div>}
+                            </div>
+                            );
+                          })}
                           {lista.length > LIMITE_POR_GRUPO && (
                             <button type="button" onClick={() => alternar(setInteiros, g)} className="w-full text-xs text-muted-foreground hover:text-foreground py-1.5">
                               {inteiros.has(g) ? "Mostrar menos" : `Ver todas (${lista.length})`}
@@ -329,9 +370,10 @@ export function MinhaSemana({
         </div>
         {totalTarefas > 0 && (
           <p className="text-[11px] text-muted-foreground">
-            Tudo o que está com você (responsável ou colaborando) em qualquer quadro. O círculo conclui: o cartão vai para a etapa final do quadro.
+            Tudo o que está com você (responsável ou colaborando) em qualquer quadro. Toque na tarefa para abrir o cartão; o círculo conclui (vai para a etapa final do quadro).
           </p>
         )}
+        {aberto && <CartaoNoInicio boardId={aberto.board_id} boardNome={aberto.origem} cardId={aberto.id} onFechar={() => setAberto(null)} />}
       </CardContent>
     </Card>
   );

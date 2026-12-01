@@ -6,7 +6,7 @@ import { JorginhoAvatar, type Expressao } from "./JorginhoAvatar";
 
 /**
  * Peças visuais do Jotinha, usadas em todos os lugares onde ele aparece
- * (balão, painel, ligação na conversa, ligação no formulário, widgets),
+ * (balão, painel, ligação na conversa, ligação no formulário),
  * para tudo ter a mesma cara: superfície com borda na cor do gabinete,
  * faixa em degradê suave e o selo "JOTINHA · estado".
  */

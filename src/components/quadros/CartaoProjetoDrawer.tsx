@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { DemandaRapida } from "@/components/demandas/DemandaRapida";
 import { useDemandaStatus } from "@/hooks/useDemandaStatus";
-import { CheckSquare, Link2, MessageSquare, History, Trash2, X, Plus, Lock } from "lucide-react";
+import { CheckSquare, Link2, MessageSquare, History, Trash2, X, Plus, Lock, ExternalLink } from "lucide-react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -52,9 +53,11 @@ interface Props {
   colunas: KanbanBoardColuna[];
   editavel: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Aberto fora do quadro (ex.: Início): mostra o atalho "Abrir no quadro" */
+  foraDoQuadro?: boolean;
 }
 
-export function CartaoProjetoDrawer({ boardId, boardNome, card, colunas, editavel, onOpenChange }: Props) {
+export function CartaoProjetoDrawer({ boardId, boardNome, card, colunas, editavel, onOpenChange, foraDoQuadro }: Props) {
   const { user, profile } = useAuth();
   const uid = user?.id || "";
   const { pessoas, porId } = usePessoasGabinete();
@@ -134,7 +137,15 @@ export function CartaoProjetoDrawer({ boardId, boardNome, card, colunas, editave
     <Sheet open={!!card} onOpenChange={onOpenChange}>
       <SheetContent className="w-full sm:max-w-xl p-0 flex flex-col gap-0">
         <SheetHeader className="px-5 pt-5 pb-3 border-b text-left space-y-1">
-          <SheetDescription className="text-[11px] uppercase tracking-wide">{boardNome}</SheetDescription>
+          <SheetDescription className="flex items-center gap-2 pr-6 text-[11px] uppercase tracking-wide">
+            <span className="truncate">{boardNome}</span>
+            {foraDoQuadro && (
+              <Link to={urlDoCartao(boardId, card.id)} onClick={() => onOpenChange(false)}
+                className="inline-flex shrink-0 items-center gap-1 normal-case tracking-normal text-primary hover:underline">
+                <ExternalLink className="h-3 w-3" /> Abrir no quadro
+              </Link>
+            )}
+          </SheetDescription>
           {editavel ? (
             <Input
               value={titulo} onChange={(e) => setTitulo(e.target.value)}

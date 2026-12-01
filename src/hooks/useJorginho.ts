@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import type { ReceitaWidget } from "@/components/jorginho/widgets/receita";
 
 /** Chamadas à função `jorginho` (o servidor fala com a IA e com o banco). */
 
@@ -47,8 +46,6 @@ async function chamar<T>(acao: string, corpo: Record<string, unknown> = {}): Pro
 export const conversarComJorginho = (mensagens: { role: "user" | "assistant"; content: string }[], contexto: Record<string, unknown>) =>
   chamar<RespostaConversa>("conversar", { mensagens, contexto });
 
-export const pedirWidget = (pedido: string, atual?: ReceitaWidget | null) =>
-  chamar<{ receita: ReceitaWidget; uso?: { hoje: number; limite: number } }>("oficina", { pedido, atual: atual ?? undefined });
 
 /** Piadinha para o Jotinha puxar assunto sozinho. */
 export const pedirPiada = (momento: string, evitar: string[] = []) => chamar<{ piada: string }>("piada", { momento, evitar });
