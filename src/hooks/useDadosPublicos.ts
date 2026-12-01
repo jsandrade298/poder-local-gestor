@@ -7,7 +7,24 @@ export interface Municipio { id: number; nome: string; uf: string }
 interface Serie { ano: string; valor: number }
 export interface Licitacao { objeto: string; modalidade: string; orgao: string; unidade: string; esfera: string | null; valor_estimado: number | null; encerra: string | null; link: string }
 export interface Obra { id: string; nome: string; descricao: string; situacao: string; tipo: string; responsavel: string; inicio_previsto: string | null; fim_previsto: string | null; valor_previsto: number | null; fontes: string[] }
-export interface Deputado { id: number; nome: string; partido: string; foto: string; link: string }
+export interface Deputado { id: number; nome: string; partido: string; foto: string; link: string; nascimento?: string | null; email?: string | null; telefone?: string | null; escolaridade?: string | null }
+export interface Proposicao { id: number; tipo: string; numero: number; ano: number; ementa: string; link: string }
+export interface FichaObra {
+  id: string; nome: string; descricao: string | null; funcao_social: string | null; meta: string | null; situacao: string; especie: string | null; natureza: string | null; endereco: string | null;
+  datas: { inicio_previsto: string | null; fim_previsto: string | null; inicio_efetivo: string | null; fim_efetivo: string | null; cadastro: string | null };
+  execucao: { percentual: number | null; instrumento: string | null; forma: string | null; atualizado: string | null } | null;
+  responsavel: string | null; repassadores: string[]; executores: string[]; tomadores: string[];
+  investimentos: { fonte: string; valor: number }[]; populacao_beneficiada: number | null; desc_populacao: string | null; empregos: number | null;
+  contratos: { numero: string; objeto: string; fornecedor: string; valor: number | null; vigencia: [string | null, string | null]; situacao: string; link: string | null }[];
+  empenhos: { quantidade: number; empenhado: number; liquidado: number; pago: number; com_emenda: number } | null;
+  paralisacoes: { data: string; descricao: string; justificativa: string | null }[]; observacoes: string | null; link: string; atualizado_em: string | null;
+}
+export interface FichaDeputado {
+  id: number; nome: string; nome_civil: string; partido: string; uf: string; foto: string; situacao: string; condicao: string;
+  nascimento: { data: string | null; local: string | null }; escolaridade: string | null;
+  gabinete: { sala: string; predio: string; andar: string; telefone: string | null; email: string | null } | null;
+  redes: string[]; comissoes: { sigla: string; nome: string; cargo: string }[]; proposicoes: Proposicao[]; citam_municipio: Proposicao[]; link: string; atualizado_em: string | null;
+}
 type Secao<T> = (T & { atualizado_em: string | null; erro?: string; fonte: string; link: string }) | null;
 
 export interface Painel {
@@ -15,7 +32,8 @@ export interface Painel {
   ibge?: Secao<{ populacao_estimada: Serie | null; populacao_censo: Serie | null; area_km2: Serie | null; densidade: Serie | null; pib: Serie | null; pib_per_capita: number | null }>;
   licitacoes?: Secao<{ total: number; lista: Licitacao[] }>;
   obras?: Secao<{ total: number; amostra: number; lista: Obra[]; situacoes: { situacao: string; n: number }[] }>;
-  deputados?: Secao<{ uf: string; total: number; lista: Deputado[]; por_partido: { partido: string; n: number }[] }>;
+  deputados?: Secao<{ uf: string; total: number; lista: Deputado[]; por_partido: { partido: string; n: number }[]; nascidos_aqui?: number }>;
+  camara_municipio?: Secao<{ lista: Proposicao[] }>;
   atualizando?: string[];
 }
 
@@ -46,6 +64,13 @@ export function usePainelMunicipio(ibge?: number | null, habilitado = true) {
     staleTime: 5 * 60_000,
     refetchInterval: (q) => ((q.state.data as Painel | undefined)?.atualizando?.length ? 20_000 : false),
   });
+}
+
+export function useFichaObra(id: string | null) {
+  return useQuery({ queryKey: ["ficha-obra", id], queryFn: () => chamar<FichaObra>("obra", { id }), enabled: !!id, staleTime: 30 * 60_000 });
+}
+export function useFichaDeputado(id: number | null, municipio?: string) {
+  return useQuery({ queryKey: ["ficha-deputado", id, municipio], queryFn: () => chamar<FichaDeputado>("deputado", { id, municipio }), enabled: !!id, staleTime: 30 * 60_000 });
 }
 
 export function useBuscaMunicipios(busca: string) {

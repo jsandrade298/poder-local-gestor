@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { Building2, ExternalLink, Gavel, HardHat, Landmark, Loader2, MapPin, RefreshCw, Search, Star, Users } from "lucide-react";
+import { Building2, ChevronRight, ExternalLink, FileText, Gavel, HardHat, Landmark, Loader2, MapPin, Phone, RefreshCw, Search, Star, Users } from "lucide-react";
+import { FichaDeputado, FichaObra, ListaProposicoes } from "@/components/municipio/Fichas";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,7 +24,7 @@ function Secao({ titulo, icone: Icone, fonte, atualizado, link, carregando, erro
 }) {
   return (
     <Card className="border shadow-sm">
-      <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0 pb-2">
+      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2 space-y-0 pb-2">
         <div className="min-w-0">
           <CardTitle className="flex items-center gap-2 text-base font-semibold"><Icone className="h-4 w-4 text-muted-foreground" /> {titulo}</CardTitle>
           {(fonte || carregando) && (
@@ -102,6 +103,13 @@ export default function MunicipioPage() {
   const [filtroLic, setFiltroLic] = useState("");
   const [verTodasLic, setVerTodasLic] = useState(false);
   const [verTodasObras, setVerTodasObras] = useState(false);
+  const [obraAberta, setObraAberta] = useState<string | null>(null);
+  const [deputadoAberto, setDeputadoAberto] = useState<number | null>(null);
+  const [filtroObra, setFiltroObra] = useState("");
+  const [situacoesObra, setSituacoesObra] = useState<Set<string>>(new Set());
+  const [filtroDep, setFiltroDep] = useState("");
+  const [partidoDep, setPartidoDep] = useState<string | null>(null);
+  const [soNascidos, setSoNascidos] = useState(false);
 
   const escolher = (x: TMunicipio) => setParams(x.id === meu?.id ? {} : { ibge: String(x.id) });
   const fixar = async (x: TMunicipio) => {
@@ -109,6 +117,16 @@ export default function MunicipioPage() {
     catch (e: any) { toast.error(e?.message || "Não foi possível salvar"); }
   };
   const atualizando = (s: string) => !!p?.atualizando?.includes(s);
+
+  const obras = useMemo(() => {
+    const f = normalizar(filtroObra.trim());
+    return (p?.obras?.lista ?? []).filter((o) => (!situacoesObra.size || situacoesObra.has(o.situacao)) && (!f || normalizar(`${o.nome} ${o.descricao} ${o.responsavel} ${o.tipo}`).includes(f)));
+  }, [p?.obras, filtroObra, situacoesObra]);
+  const deputados = useMemo(() => {
+    const f = normalizar(filtroDep.trim());
+    const aqui = m ? normalizar(`${m.nome}/${m.uf}`) : "";
+    return (p?.deputados?.lista ?? []).filter((d) => (!partidoDep || d.partido === partidoDep) && (!soNascidos || normalizar(d.nascimento || "") === aqui) && (!f || normalizar(`${d.nome} ${d.nascimento || ""}`).includes(f)));
+  }, [p?.deputados, filtroDep, partidoDep, soNascidos, m]);
 
   const licitacoes = useMemo(() => {
     const l = p?.licitacoes?.lista ?? [];
@@ -166,7 +184,7 @@ export default function MunicipioPage() {
           <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" />
           <span>{painel.isLoading
             ? "Buscando os dados públicos do município (IBGE, PNCP, Obrasgov e Câmara)… pode levar alguns segundos."
-            : `Ainda atualizando ${p!.atualizando!.map((x) => (x === "licitacoes" ? "as licitações (PNCP)" : x === "obras" ? "as obras (Obrasgov)" : x)).join(" e ")} — essas fontes são lentas; a tela se atualiza sozinha.`}</span>
+            : `Ainda atualizando ${p!.atualizando!.map((x) => (x === "licitacoes" ? "as licitações (PNCP)" : x === "obras" ? "as obras (Obrasgov)" : x === "deputados" ? "os dados dos deputados" : x === "camara_municipio" ? "as proposições na Câmara" : x)).join(" e ")} — essas fontes são lentas; a tela se atualiza sozinha.`}</span>
         </div>
       )}
 
@@ -187,7 +205,7 @@ export default function MunicipioPage() {
         {/* PNCP */}
         <Secao titulo={`Licitações com proposta aberta${p?.licitacoes ? ` · ${formatarNumero(p.licitacoes.total)}` : ""}`} icone={Gavel} fonte="PNCP" link={p?.licitacoes?.link}
           atualizado={p?.licitacoes?.atualizado_em} carregando={atualizando("licitacoes")} erro={p?.licitacoes?.erro}
-          extra={p?.licitacoes?.lista?.length ? <Input value={filtroLic} onChange={(e) => setFiltroLic(e.target.value)} placeholder="Filtrar: asfalto, escola…" className="h-8 w-40 text-xs" aria-label="Filtrar licitações" /> : undefined}>
+          extra={p?.licitacoes?.lista?.length ? <Input value={filtroLic} onChange={(e) => setFiltroLic(e.target.value)} placeholder="Filtrar: asfalto, escola…" className="h-8 w-full text-xs sm:w-44" aria-label="Filtrar licitações" /> : undefined}>
           {!p?.licitacoes ? (
             atualizando("licitacoes") || painel.isLoading
               ? <div className="space-y-2">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-14" />)}<p className="text-xs text-muted-foreground">O PNCP demora para responder; os dados aparecem aqui em alguns instantes.</p></div>
@@ -216,55 +234,104 @@ export default function MunicipioPage() {
 
         {/* Obrasgov */}
         <Secao titulo={`Obras com recursos públicos${p?.obras ? ` · ${formatarNumero(p.obras.total)} registros` : ""}`} icone={HardHat} fonte="Obrasgov.br" link={p?.obras?.link}
-          atualizado={p?.obras?.atualizado_em} carregando={atualizando("obras")} erro={p?.obras?.erro}>
+          atualizado={p?.obras?.atualizado_em} carregando={atualizando("obras")} erro={p?.obras?.erro}
+          extra={p?.obras?.lista?.length ? <Input value={filtroObra} onChange={(e) => setFiltroObra(e.target.value)} placeholder="Filtrar: escola, UBS…" className="h-8 w-full text-xs sm:w-44" aria-label="Filtrar obras" /> : undefined}>
           {!p?.obras ? (
             atualizando("obras") || painel.isLoading ? <div className="space-y-2">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-14" />)}</div> : <p className="text-sm text-muted-foreground">Sem dados do Obrasgov agora.</p>
           ) : p.obras.lista.length === 0 ? <p className="text-sm text-muted-foreground">Nenhuma obra cadastrada para o município.</p> : (
             <>
-              <div className="mb-2 flex flex-wrap gap-1.5">
-                {p.obras.situacoes.map((s) => <span key={s.situacao} className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", corSituacao(s.situacao))}>{s.situacao}: {s.n}</span>)}
+              <div className="mb-2 flex flex-wrap gap-1.5" role="group" aria-label="Filtrar por situação">
+                {p.obras.situacoes.map((x) => {
+                  const ativo = situacoesObra.has(x.situacao);
+                  return (
+                    <button key={x.situacao} type="button" aria-pressed={ativo}
+                      onClick={() => setSituacoesObra((st) => { const n = new Set(st); if (n.has(x.situacao)) n.delete(x.situacao); else n.add(x.situacao); return n; })}
+                      className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium ring-offset-background transition", corSituacao(x.situacao), ativo ? "ring-2 ring-primary ring-offset-1" : situacoesObra.size ? "opacity-50 hover:opacity-100" : "")}>
+                      {x.situacao}: {x.n}
+                    </button>
+                  );
+                })}
+                {(situacoesObra.size > 0 || filtroObra) && <button type="button" onClick={() => { setSituacoesObra(new Set()); setFiltroObra(""); }} className="px-1 text-[11px] text-muted-foreground underline">limpar</button>}
               </div>
-              <ul className="divide-y">
-                {(verTodasObras ? p.obras.lista : p.obras.lista.slice(0, 8)).map((o) => (
-                  <li key={o.id} className="py-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="line-clamp-2 text-sm">{o.nome}</p>
-                      <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium", corSituacao(o.situacao))}>{o.situacao}</span>
-                    </div>
-                    <p className="mt-0.5 flex flex-wrap gap-x-2 text-[11px] text-muted-foreground">
-                      {o.responsavel && <span className="truncate">{o.responsavel}</span>}
-                      {o.valor_previsto ? <span>· {formatarReais(o.valor_previsto)}{o.fontes.length ? ` (${o.fontes.join(", ").toLowerCase()})` : ""}</span> : null}
-                      {o.fim_previsto && <span>· previsão {dataCurta(o.fim_previsto)}</span>}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-              {p.obras.lista.length > 8 && <button type="button" onClick={() => setVerTodasObras((v) => !v)} className="mt-1 w-full py-1 text-xs text-muted-foreground hover:text-foreground">{verTodasObras ? "Mostrar menos" : `Ver mais ${p.obras.lista.length - 8}`}</button>}
-              <p className="mt-1 text-[11px] text-muted-foreground">Amostra de {p.obras.amostra} obras (em execução primeiro). Consulta completa no <a href={p.obras.link} target="_blank" rel="noopener noreferrer" className="underline">Obrasgov.br</a>.</p>
+              {obras.length === 0 ? <p className="py-2 text-sm text-muted-foreground">Nenhuma obra com esse filtro.</p> : (
+                <ul className="divide-y">
+                  {(verTodasObras ? obras : obras.slice(0, 8)).map((o) => (
+                    <li key={o.id}>
+                      <button type="button" onClick={() => setObraAberta(o.id)} className="group flex w-full items-start gap-2 py-2 text-left">
+                        <span className="min-w-0 flex-1">
+                          <span className="line-clamp-2 text-sm group-hover:underline">{o.nome}</span>
+                          <span className="mt-0.5 flex flex-wrap gap-x-2 text-[11px] text-muted-foreground">
+                            {o.responsavel && <span className="truncate">{o.responsavel}</span>}
+                            {o.valor_previsto ? <span>· {formatarReais(o.valor_previsto)}{o.fontes.length ? ` (${o.fontes.join(", ").toLowerCase()})` : ""}</span> : null}
+                            {o.fim_previsto && <span>· previsão {dataCurta(o.fim_previsto)}</span>}
+                          </span>
+                        </span>
+                        <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium", corSituacao(o.situacao))}>{o.situacao}</span>
+                        <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {obras.length > 8 && <button type="button" onClick={() => setVerTodasObras((v) => !v)} className="mt-1 w-full py-1 text-xs text-muted-foreground hover:text-foreground">{verTodasObras ? "Mostrar menos" : `Ver mais ${obras.length - 8}`}</button>}
+              <p className="mt-1 text-[11px] text-muted-foreground">Toque numa obra para ver execução, prazos, valores e contratos. Amostra de {p.obras.amostra} obras (em execução primeiro); consulta completa no <a href={p.obras.link} target="_blank" rel="noopener noreferrer" className="underline">Obrasgov.br</a>.</p>
             </>
           )}
         </Secao>
       </div>
 
-      {/* Câmara */}
+      {/* Câmara: deputados do estado */}
       <Secao titulo={`Deputados federais${p?.deputados ? ` de ${p.deputados.uf} · ${p.deputados.total}` : ""}`} icone={Users} fonte="Câmara dos Deputados" link="https://www.camara.leg.br/deputados/quem-sao"
-        atualizado={p?.deputados?.atualizado_em} erro={p?.deputados?.erro}>
+        atualizado={p?.deputados?.atualizado_em} carregando={atualizando("deputados")} erro={p?.deputados?.erro}
+        extra={p?.deputados ? <Input value={filtroDep} onChange={(e) => setFiltroDep(e.target.value)} placeholder="Buscar nome ou cidade natal…" className="h-8 w-full text-xs sm:w-52" aria-label="Buscar deputado" /> : undefined}>
         {!p?.deputados ? (painel.isLoading ? <Skeleton className="h-24" /> : <p className="text-sm text-muted-foreground">Sem dados da Câmara agora.</p>) : (
           <>
-            <div className="mb-3 flex flex-wrap gap-1.5">
-              {p.deputados.por_partido.map((x) => <span key={x.partido} className="rounded-full border px-2 py-0.5 text-[11px]">{x.partido} <strong className="tabular-nums">{x.n}</strong></span>)}
-            </div>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-              {p.deputados.lista.map((d) => (
-                <a key={d.id} href={d.link} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 rounded-lg border p-1.5 hover:bg-muted/60">
-                  <img src={d.foto} alt="" loading="lazy" className="h-9 w-9 shrink-0 rounded-full bg-muted object-cover" />
-                  <span className="min-w-0 leading-tight"><span className="block truncate text-xs font-medium">{d.nome}</span><span className="text-[11px] text-muted-foreground">{d.partido}</span></span>
-                </a>
+            <div className="mb-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Filtrar por partido">
+              {m && (p.deputados.nascidos_aqui ?? 0) > 0 && (
+                <button type="button" aria-pressed={soNascidos} onClick={() => setSoNascidos((v) => !v)}
+                  className={cn("inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium", soNascidos ? "border-primary bg-primary text-primary-foreground" : "border-primary/40 text-primary hover:bg-primary/10")}>
+                  <MapPin className="h-3 w-3" /> Nascidos em {m.nome}: {p.deputados.nascidos_aqui}
+                </button>
+              )}
+              {p.deputados.por_partido.map((x) => (
+                <button key={x.partido} type="button" aria-pressed={partidoDep === x.partido} onClick={() => setPartidoDep((v) => (v === x.partido ? null : x.partido))}
+                  className={cn("rounded-full border px-2 py-0.5 text-[11px]", partidoDep === x.partido ? "border-foreground bg-foreground text-background" : "hover:bg-muted")}>
+                  {x.partido} <strong className="tabular-nums">{x.n}</strong>
+                </button>
               ))}
+              {(partidoDep || soNascidos || filtroDep) && <button type="button" onClick={() => { setPartidoDep(null); setSoNascidos(false); setFiltroDep(""); }} className="px-1 text-[11px] text-muted-foreground underline">limpar</button>}
             </div>
+            {deputados.length === 0 ? <p className="text-sm text-muted-foreground">Nenhum deputado com esse filtro.</p> : (
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {deputados.map((d) => (
+                  <button key={d.id} type="button" onClick={() => setDeputadoAberto(d.id)} className="flex items-center gap-2.5 rounded-lg border p-2 text-left hover:border-primary/40 hover:bg-muted/40">
+                    <img src={d.foto} alt="" loading="lazy" className="h-11 w-11 shrink-0 rounded-full bg-muted object-cover" />
+                    <span className="min-w-0 flex-1 leading-tight">
+                      <span className="block truncate text-sm font-medium">{d.nome}</span>
+                      <span className="block truncate text-[11px] text-muted-foreground">{d.partido}{d.nascimento ? ` · nasceu em ${d.nascimento}` : ""}</span>
+                      {d.telefone && <span className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground"><Phone className="h-3 w-3" /> {d.telefone}</span>}
+                    </span>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+                  </button>
+                ))}
+              </div>
+            )}
+            <p className="mt-2 text-[11px] text-muted-foreground">Toque num deputado para ver contato do gabinete, comissões, proposições recentes e as que citam {m?.nome ?? "o município"}.</p>
           </>
         )}
       </Secao>
+
+      {/* Câmara: proposições que citam a cidade */}
+      <Secao titulo={`Na Câmara sobre ${m?.nome ?? "o município"}`} icone={FileText} fonte="Câmara dos Deputados" link={p?.camara_municipio?.link}
+        atualizado={p?.camara_municipio?.atualizado_em} carregando={atualizando("camara_municipio")} erro={p?.camara_municipio?.erro}>
+        {!p?.camara_municipio ? (
+          atualizando("camara_municipio") || painel.isLoading ? <Skeleton className="h-20" /> : <p className="text-sm text-muted-foreground">Sem dados da Câmara agora.</p>
+        ) : <ListaProposicoes itens={p.camara_municipio.lista} vazio={`Nenhuma proposição recente cita ${m?.nome ?? "o município"}.`} />}
+        {p?.camara_municipio && <p className="mt-1 text-[11px] text-muted-foreground">Projetos, requerimentos e indicações que mencionam o nome da cidade (pode trazer homônimos de outros estados).</p>}
+      </Secao>
+
+      <FichaObra id={obraAberta} onFechar={() => setObraAberta(null)} />
+      <FichaDeputado id={deputadoAberto} municipio={m?.nome} onFechar={() => setDeputadoAberto(null)} />
 
       {painel.isError && (
         <div className="flex items-center justify-between rounded-lg border border-amber-300/60 bg-amber-50 px-3 py-2 text-sm dark:bg-amber-950/30">
