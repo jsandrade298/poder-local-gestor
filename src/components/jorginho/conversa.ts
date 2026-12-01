@@ -10,9 +10,13 @@ import { executarAcao } from "./acoes";
  * por outras telas. O painel só mostra o que está aqui.
  */
 
+/** Resposta rápida (botão) embaixo de uma mensagem: manda `enviar` ao Jotinha, ou só responde `local` (sem gastar IA). */
+export interface RespostaRapida { rotulo: string; enviar?: string; local?: string }
 export interface Mensagem {
   id: string; role: "user" | "assistant"; content: string; erro?: boolean;
-  acoes?: { acao: AcaoJorginho; estado: "pendente" | "feita" | "cancelada" | "erro"; resultado?: string; link?: string }[];
+  /** "rascunho": não muda nada (ex.: WhatsApp); a pessoa usa quando quiser */
+  acoes?: { acao: AcaoJorginho; estado: "pendente" | "feita" | "cancelada" | "erro" | "rascunho"; resultado?: string; link?: string }[];
+  respostas?: RespostaRapida[];
 }
 interface Estado { mensagens: Mensagem[]; pensando: boolean }
 
@@ -87,7 +91,7 @@ export async function enviarNaConversa(pergunta: string, opcoes: { voz?: boolean
       // Responsável é quem está falando: "com você de responsável", não o próprio nome
       .map((a) => (a.tipo === "criar_tarefa" && a.responsavelId && a.responsavelId === uid ? { ...a, responsavelNome: "você" } : a));
     if (navegar) window.dispatchEvent(new CustomEvent("jotinha:navegar", { detail: { link: navegar.link } }));
-    definir({ mensagens: [...estado.mensagens, { id: novoId(), role: "assistant", content: r.resposta, acoes: outras.length ? outras.map((acao) => ({ acao, estado: "pendente" as const })) : undefined }] });
+    definir({ mensagens: [...estado.mensagens, { id: novoId(), role: "assistant", content: r.resposta, acoes: outras.length ? outras.map((acao) => ({ acao, estado: acao.tipo === "whatsapp" ? "rascunho" as const : "pendente" as const })) : undefined }] });
     if (r.uso) qc?.setQueryData(["jorginho-status"], (s: any) => (s ? { ...s, usadasHoje: r.uso!.hoje } : s));
     if (abrir) window.setTimeout(() => abrirFormularioComJotinha("nova_demanda", { valores: abrir.valores, voz: opcoes.voz }), 300);
     return { content: r.resposta, abriuFormulario: !!abrir };
@@ -99,6 +103,20 @@ export async function enviarNaConversa(pergunta: string, opcoes: { voz?: boolean
   } finally {
     definir({ pensando: false });
   }
+}
+
+/** Depois de cadastrar uma demanda: o Jotinha só cria a tarefa se a pessoa quiser. */
+export const pedidoDeTarefa = (protocolo: string) => `Sim, quero criar uma tarefa nos Quadros vinculada à demanda #${protocolo}.`;
+const perguntasTarefa = (protocolo: string): RespostaRapida[] => [
+  { rotulo: "Sim, criar tarefa", enviar: pedidoDeTarefa(protocolo) },
+  { rotulo: "Agora não", local: "Beleza! Se precisar, é só pedir. 👍" },
+];
+
+/** Clique numa resposta rápida. */
+export function usarResposta(r: RespostaRapida) {
+  if (r.enviar) return enviarNaConversa(r.enviar);
+  definir({ mensagens: [...estado.mensagens, { id: novoId(), role: "user", content: r.rotulo }, { id: novoId(), role: "assistant", content: r.local || "👍" }] });
+  return Promise.resolve(null);
 }
 
 /** Ações que ainda esperam confirmação na última resposta do Jotinha. */
@@ -119,8 +137,12 @@ export async function confirmarAcao(msgId: string, i: number, sim: boolean): Pro
   try {
     const r = await executarAcao(alvo.acao, { uid, nome: nomeQuem });
     atualizar("feita", r.mensagem, r.link);
-    ["demandas", "inicio-minhas-tarefas", "kanban-board-cards", "quadro-extras", "inicio-minhas-demandas", "municipes", "google-agenda-eventos"].forEach((k) => qc?.invalidateQueries({ queryKey: [k] }));
-    window.dispatchEvent(new CustomEvent("jorginho:reagir", { detail: { tipo: alvo.acao.tipo === "criar_tarefa" ? "tarefa" : "demanda" } }));
+    ["demandas", "inicio-minhas-tarefas", "kanban-board-cards", "kanban-boards", "quadro-extras", "board-card-checklist", "board-card-counts", "inicio-minhas-demandas",
+      "municipes", "google-agenda-eventos", "pedidos-agenda", "demanda-atividades", "municipe-atividades"].forEach((k) => qc?.invalidateQueries({ queryKey: [k] }));
+    // Comemora só conquistas de verdade (tarefa concluída, demanda resolvida)
+    const a = alvo.acao;
+    if (a.tipo === "atualizar_cartao" && a.concluir) window.dispatchEvent(new CustomEvent("jorginho:reagir", { detail: { tipo: "tarefa" } }));
+    if (a.tipo === "alterar_demanda" && a.status && /conclu|resolvid|finaliz|atendid/i.test(`${a.status.slug} ${a.status.nome}`)) window.dispatchEvent(new CustomEvent("jorginho:reagir", { detail: { tipo: "demanda" } }));
     return { ok: true, mensagem: r.mensagem.replace(/\s*✅/, "") };
   } catch (e: any) {
     const msg = "Não deu certo: " + (e?.message || "erro");
@@ -134,6 +156,10 @@ if (typeof window !== "undefined") {
   window.addEventListener("jotinha:formulario-salvo", (e) => {
     const { protocolo, titulo } = (e as CustomEvent).detail || {};
     if (!protocolo) return;
-    definir({ mensagens: [...estado.mensagens, { id: novoId(), role: "assistant", content: `Demanda #${protocolo} cadastrada${titulo ? ` — "${titulo}"` : ""}. Se quiser, posso criar uma tarefa vinculada a ela.` }] });
+    definir({ mensagens: [...estado.mensagens, {
+      id: novoId(), role: "assistant",
+      content: `Demanda #${protocolo} cadastrada${titulo ? ` — "${titulo}"` : ""}. Quer que eu crie uma tarefa nos Quadros vinculada a ela?`,
+      respostas: perguntasTarefa(protocolo),
+    }] });
   });
 }

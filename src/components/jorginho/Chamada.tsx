@@ -96,9 +96,10 @@ export function Chamada({ variante, fase, mudo, erro, fala, inicio, noAparelho, 
     <button type="button" onClick={onTocar} disabled={fase === "pensando"}
       aria-label={fase === "falando" ? "Interromper o Jotinha" : fase === "ouvindo" ? "Terminei de falar" : "Falar"}
       className={cn("relative grid shrink-0 place-items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70", tam)}>
-      {vivo && <span className={cn("absolute animate-ping rounded-full", anel, fase === "ouvindo" ? "bg-emerald-400/20" : "bg-primary/30")} />}
-      <span className={cn("absolute inset-0 rounded-full ring-1 ring-white/15", fase === "ouvindo" ? "bg-emerald-400/10" : "bg-white/[0.06]")} />
-      <JorginhoAvatar className="relative h-[88%] w-[78%]" expressao={expr} modo="escuro" />
+      {vivo && <span className={cn("absolute animate-ping rounded-full", anel, fase === "ouvindo" ? "bg-emerald-400/25" : "bg-white/20")} />}
+      {/* Fundo branco: o Jotinha aparece com as cores de verdade, como uma foto de contato */}
+      <span className={cn("absolute inset-0 rounded-full bg-white shadow-lg transition", fase === "ouvindo" ? "ring-4 ring-emerald-400/80" : "ring-2 ring-white/25")} />
+      <JorginhoAvatar className="relative h-[80%] w-[70%]" expressao={expr} modo="claro" />
     </button>
   );
   const brilho = (
@@ -118,17 +119,22 @@ export function Chamada({ variante, fase, mudo, erro, fala, inicio, noAparelho, 
     return (
       <div className={cn("relative overflow-hidden rounded-2xl bg-slate-950 text-white shadow-xl ring-1 ring-white/10", className)} data-jotinha-ligacao>
         {brilho}
-        <div className="relative flex items-center gap-3 px-3 py-2.5">
-          {avatar("h-14 w-14", "inset-1")}
-          <div className="min-w-0 flex-1">
-            <p className="flex items-baseline gap-2 text-sm font-semibold">Jotinha <span className="text-xs font-normal tabular-nums text-white/55">{tempo}</span></p>
-            <p className="mt-0.5 flex items-center gap-2 text-xs text-white/75"><Barras ativo={vivo} /> {statusChamada(fase, mudo)}</p>
-            {erro && <p className="mt-1 text-[11px] leading-snug text-amber-300">{erro}</p>}
+        {/* Sem espaço (celular), os botões descem para uma segunda linha em vez de cobrir o texto */}
+        <div className="relative flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
+          <div className="flex min-w-[11rem] flex-1 items-center gap-3">
+            {avatar("h-12 w-12 sm:h-14 sm:w-14", "inset-1")}
+            <div className="min-w-0 flex-1">
+              <p className="flex items-baseline gap-2 text-sm font-semibold">Jotinha <span className="text-xs font-normal tabular-nums text-white/55">{tempo}</span></p>
+              <p className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-white/75"><Barras ativo={vivo} /> <span className="truncate">{statusChamada(fase, mudo)}</span></p>
+            </div>
           </div>
-          {microfone()}
-          {onDigitar && <BotaoChamada onClick={() => setTeclado((v) => !v)} rotulo="Digitar" ativo={teclado}><Keyboard className="h-4 w-4" /></BotaoChamada>}
-          {onMinimizar && <BotaoChamada onClick={onMinimizar} rotulo="Minimizar (a ligação continua)"><ChevronDown className="h-4 w-4" /></BotaoChamada>}
-          <BotaoChamada onClick={onDesligar} rotulo="Desligar" perigo><PhoneOff className="h-4 w-4" /></BotaoChamada>
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            {microfone()}
+            {onDigitar && <BotaoChamada onClick={() => setTeclado((v) => !v)} rotulo="Digitar" ativo={teclado}><Keyboard className="h-4 w-4" /></BotaoChamada>}
+            {onMinimizar && <BotaoChamada onClick={onMinimizar} rotulo="Minimizar (a ligação continua)"><ChevronDown className="h-4 w-4" /></BotaoChamada>}
+            <BotaoChamada onClick={onDesligar} rotulo="Desligar" perigo><PhoneOff className="h-4 w-4" /></BotaoChamada>
+          </div>
+          {erro && <p className="w-full text-[11px] leading-snug text-amber-300">{erro}</p>}
         </div>
         {campoTexto && <div className="relative border-t border-white/10 px-3 py-2">{campoTexto}</div>}
         {leitor}
@@ -186,9 +192,9 @@ export function PilulaLigacao({ fase, mudo, inicio, onExpandir, onMudo, onDeslig
     <div className={cn("relative flex w-full items-center gap-1.5 overflow-hidden rounded-full bg-slate-950 py-1.5 pl-1.5 pr-1.5 text-white shadow-2xl ring-1 ring-white/10 sm:w-auto sm:gap-2 sm:pr-2", className)} role="region" aria-label="Ligação com o Jotinha (minimizada)">
       <div className="pointer-events-none absolute -left-6 -top-6 h-20 w-20 rounded-full bg-primary/40 blur-2xl" />
       <button type="button" onClick={onExpandir} className="relative flex min-w-0 flex-1 items-center gap-2 rounded-full pr-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70" aria-label="Voltar para a ligação">
-        <span className={cn("relative grid h-10 w-10 shrink-0 place-items-center rounded-full ring-1 ring-white/15", fase === "ouvindo" ? "bg-emerald-400/15" : "bg-white/[0.07]")}>
-          {vivo && <span className={cn("absolute inset-0 animate-ping rounded-full", fase === "ouvindo" ? "bg-emerald-400/20" : "bg-primary/30")} />}
-          <JorginhoAvatar className="relative h-9 w-8" expressao={expressaoDaFase(fase)} modo="escuro" parado />
+        <span className={cn("relative grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white", fase === "ouvindo" ? "ring-2 ring-emerald-400" : "ring-1 ring-white/25")}>
+          {vivo && <span className={cn("absolute inset-0 animate-ping rounded-full", fase === "ouvindo" ? "bg-emerald-400/25" : "bg-white/20")} />}
+          <JorginhoAvatar className="relative h-8 w-7" expressao={expressaoDaFase(fase)} modo="claro" parado />
         </span>
         <span className="min-w-0 leading-tight">
           <span className="block truncate text-xs font-semibold">Jotinha <span className="font-normal tabular-nums text-white/55">{tempo}</span></span>

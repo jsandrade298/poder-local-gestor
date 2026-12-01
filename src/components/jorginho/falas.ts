@@ -15,24 +15,46 @@ export function cumprimento(nome: string) {
   return sorteio([`Boa noite${n}! Ainda no batente? 🌙`, `Boa noite${n}! Que tal um resumo do dia antes de sair?`]);
 }
 
-/** Dica por tela (aparece no máximo uma vez por dia em cada uma). */
-export const DICAS: Record<string, string[]> = {
+/**
+ * Dica por tela: o Jotinha chega oferecendo ajuda com o que dá para fazer ali
+ * (no máximo uma vez por dia em cada tela). `pergunta` vira um botão que já
+ * pergunta para ele.
+ */
+export interface Dica { texto: string; pergunta?: string; acao?: string }
+export const DICAS: Record<string, Dica[]> = {
   "/inicio": [
-    "Dica: me pergunte \"o que eu tenho amanhã?\" que eu olho sua agenda e suas tarefas.",
-    "Sabia que dá para criar um widget só seu aqui no Início? Abra a Oficina comigo 🛠️",
+    { texto: "Quer um resumo do seu dia? Eu junto agenda, tarefas e o que está vencendo.", pergunta: "Me dá um resumo do meu dia: agenda, tarefas e o que vence hoje", acao: "Resumir meu dia" },
+    { texto: "Posso te dizer o que precisa de atenção hoje: atrasadas, sem responsável e prazos chegando.", pergunta: "O que precisa da minha atenção hoje?", acao: "O que é urgente?" },
+    { texto: "Dá para fixar um widget só seu aqui no Início — me diz o que quer acompanhar. 🛠️", acao: "Abrir a Oficina" },
   ],
   "/demandas": [
-    "Quer saber quantas demandas de uma área estão atrasadas? É só me perguntar.",
-    "Abrindo uma demanda, eu resumo a linha do tempo e rascunho a resposta ao munícipe.",
+    { texto: "Quer cadastrar uma demanda conversando? Você conta, eu preencho o formulário.", pergunta: "Quero cadastrar uma demanda", acao: "Cadastrar comigo" },
+    { texto: "Posso listar as atrasadas e sugerir para quem passar cada uma.", pergunta: "Quais demandas estão atrasadas e quem poderia assumir?", acao: "Ver atrasadas" },
+    { texto: "Tem demanda sem responsável? Eu acho e te ajudo a distribuir.", pergunta: "Quais demandas estão sem responsável?", acao: "Sem responsável" },
+    { texto: "Abrindo uma demanda, eu resumo a linha do tempo e rascunho o WhatsApp para o munícipe.", pergunta: "Como funciona o rascunho de WhatsApp de uma demanda?" },
   ],
-  "/municipes": ["Posso dizer quantas demandas um munícipe já trouxe — me fala o nome."],
-  "/quadros": ["Me diga \"cria uma tarefa para sexta\" que eu deixo pronta para você confirmar."],
-  "/agenda": ["Clique num horário vazio para criar um compromisso rapidinho. Ou me pergunte o que tem na semana."],
-  "/analises": ["O botão Relatório gera um PDF caprichado para apresentar. Eu ajudaria a apresentar, mas não tenho pernas 😅"],
-  "/mapa": ["No mapa dá para ver onde as demandas se concentram. Bairro preenchido ajuda muito!"],
+  "/municipes": [
+    { texto: "Me diz um nome que eu abro o prontuário e conto o histórico da pessoa.", pergunta: "Quero ver o prontuário de um munícipe", acao: "Ver prontuário" },
+    { texto: "Falou com alguém agora? Eu registro a ligação ou o atendimento no prontuário.", pergunta: "Quero registrar um atendimento no prontuário", acao: "Registrar contato" },
+  ],
+  "/quadros": [
+    { texto: "Quer ver o que está atrasado nos quadros? Também concluo ou movo cartões por você.", pergunta: "Quais tarefas minhas estão atrasadas?", acao: "Minhas atrasadas" },
+    { texto: "Me diga \"cria uma tarefa para sexta\" que eu monto o cartão com responsável, prazo e checklist.", pergunta: "Quero criar uma tarefa", acao: "Criar tarefa" },
+  ],
+  "/agenda": [
+    { texto: "Posso marcar, remarcar ou desmarcar compromissos — e pedir horário na agenda do mandato.", pergunta: "O que eu tenho nesta semana?", acao: "Minha semana" },
+    { texto: "Quer saber os horários livres de amanhã? Eu olho para você.", pergunta: "Quais horários estão livres amanhã?", acao: "Horários livres" },
+  ],
+  "/analises": [
+    { texto: "Quer que eu compare este mês com o anterior e aponte o que chama atenção?", pergunta: "Compare este mês com o anterior e me diga o que chama atenção", acao: "Comparar meses" },
+    { texto: "Posso dizer quem da equipe está mais sobrecarregado e quais áreas atrasam mais.", pergunta: "Quem da equipe está mais sobrecarregado e quais áreas têm mais atrasos?", acao: "Ver gargalos" },
+  ],
+  "/mapa": [
+    { texto: "Quer saber quais bairros concentram mais demandas abertas?", pergunta: "Quais bairros têm mais demandas abertas?", acao: "Ranking de bairros" },
+  ],
 };
 
-export function dicaDaTela(caminho: string) {
+export function dicaDaTela(caminho: string): Dica | null {
   const chave = Object.keys(DICAS).find((k) => caminho === k || caminho.startsWith(k + "/"));
   return chave ? sorteio(DICAS[chave]) : null;
 }

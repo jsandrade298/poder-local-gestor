@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { BellOff, Check, EyeOff, Laugh, Loader2, MessageCircle, MoreVertical, Move, Phone, RotateCcw, Send, Sparkles, Volume2, Wand2, X } from "lucide-react";
+import { BellOff, Check, Copy, EyeOff, Laugh, Loader2, MessageCircle, MoreVertical, Move, Phone, Send, Sparkles, SquarePen, Volume2, Wand2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
@@ -14,14 +14,14 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { pedirPiada, pedirWidget, useStatusJorginho, ErroJorginho } from "@/hooks/useJorginho";
 import { JorginhoAvatar, type Expressao } from "./JorginhoAvatar";
 import { TextoJorginho } from "./TextoJorginho";
-import { cumprimento, dicaDaTela, comemorar, gracinha } from "./falas";
-import { descreverAcao, executarAcao } from "./acoes";
+import { cumprimento, dicaDaTela, comemorar } from "./falas";
+import { descreverAcao, linkWhatsApp } from "./acoes";
 import { ConteudoWidget } from "./widgets/WidgetJorginho";
 import type { ReceitaWidget } from "./widgets/receita";
 import { FAIXA, SeloJotinha, SUPERFICIE } from "./ui";
 import { Chamada, PilulaLigacao } from "./Chamada";
 import { podeOuvir } from "./voz";
-import { confirmarAcao, definirContextoConversa, enviarNaConversa, limparConversa, mudarMensagens, useConversa, usarConversaDe } from "./conversa";
+import { confirmarAcao, definirContextoConversa, enviarNaConversa, limparConversa, mudarMensagens, useConversa, usarConversaDe, usarResposta, type Mensagem } from "./conversa";
 import {
   alternarMudo, encerrarAssistente, estadoLigacao, expandirLigacao, ligarParaJotinha, minimizarLigacao, responderAssistente, tocarMicrofone, useAssistente,
 } from "./assistente";
@@ -49,13 +49,16 @@ interface Prefs {
   pos: { x: number; y: number } | null;
   diaCumprimento?: string; dicas: Record<string, string>;
   falas: { dia: string; n: number }; piadas: { dia: string; n: number };
+  /** Últimas piadas contadas (vão para a IA não repetir) */
+  piadasContadas: string[];
 }
-const PREFS_PADRAO: Prefs = { foco: false, escondido: false, som: true, pos: null, dicas: {}, falas: { dia: "", n: 0 }, piadas: { dia: "", n: 0 } };
+const PREFS_PADRAO: Prefs = { foco: false, escondido: false, som: true, pos: null, dicas: {}, falas: { dia: "", n: 0 }, piadas: { dia: "", n: 0 }, piadasContadas: [] };
 const MAX_FALAS_DIA = 6;
 const COMEMORANDO: Expressao[] = ["feliz", "coracao", "animado"];
 const INTERVALO_FALAS = 3 * 60_000;
-/** Piadinhas por conta própria: a primeira entre 6 e 12 min de uso, depois a cada 30–60 min, até 8 por dia */
-const MAX_PIADAS_DIA = 8;
+/** Piadinhas por conta própria: no máximo 3 por dia, bem espaçadas (a primeira depois de 25–45 min de uso,
+ *  as outras a cada 1h40–2h40). Cada uma é nova: vem da IA, que recebe as últimas para não repetir. */
+const MAX_PIADAS_DIA = 3;
 const hoje = () => new Date().toLocaleDateString("en-CA");
 const novoId = () => Math.random().toString(36).slice(2);
 const minutos = (min: number, max: number) => (min + Math.random() * (max - min)) * 60_000;
@@ -63,7 +66,7 @@ const minutos = (min: number, max: number) => (min + Math.random() * (max - min)
 function usePrefs(uid: string) {
   const chave = `jorginho:${uid}`;
   const [prefs, setPrefs] = useState<Prefs>(() => {
-    try { return { ...PREFS_PADRAO, ...JSON.parse(localStorage.getItem(chave) || "{}") }; } catch { return PREFS_PADRAO; }
+    try { const p = { ...PREFS_PADRAO, ...JSON.parse(localStorage.getItem(chave) || "{}") }; return { ...p, piadasContadas: Array.isArray(p.piadasContadas) ? p.piadasContadas : [] }; } catch { return PREFS_PADRAO; }
   });
   const salvar = useCallback((p: Partial<Prefs> | ((x: Prefs) => Partial<Prefs>)) => setPrefs((atual) => {
     const novo = { ...atual, ...(typeof p === "function" ? p(atual) : p) };
@@ -100,14 +103,17 @@ function momentoDoDia() {
 }
 
 function sugestoes(caminho: string, protocolo?: string) {
-  if (protocolo) return [`Resume a demanda #${protocolo} para mim`, `Escreve uma resposta para o munícipe da #${protocolo}`, `Tem alguma demanda parecida com a #${protocolo}?`];
-  if (caminho.startsWith("/agenda")) return ["O que eu tenho amanhã?", "Como está a agenda desta semana?", "Me lembra de ligar para a associação sexta"];
-  if (caminho.startsWith("/analises")) return ["Como foi este mês comparado ao anterior?", "Qual área tem mais atrasos?", "Quem da equipe está mais sobrecarregado?"];
-  if (caminho.startsWith("/quadros")) return ["Quais são minhas tarefas?", "Cria uma tarefa para revisar o ofício amanhã", "O que está atrasado comigo?"];
-  return ["Quero cadastrar uma demanda", "O que eu tenho hoje?", "Quantas demandas estão atrasadas?", "Me conta uma piada"];
+  if (protocolo) return [`Resume a demanda #${protocolo} para mim`, `Prepara um WhatsApp para o munícipe da #${protocolo}`, `Registra uma atualização na #${protocolo}`, `Cria uma tarefa vinculada à #${protocolo}`];
+  if (caminho.startsWith("/agenda")) return ["O que eu tenho amanhã?", "Quais horários estão livres esta semana?", "Remarca meu próximo compromisso", "Pedir horário na agenda do mandato"];
+  if (caminho.startsWith("/analises")) return ["Compare este mês com o anterior", "Qual área tem mais atrasos?", "Quem da equipe está mais sobrecarregado?", "Quanto tempo levamos para concluir?"];
+  if (caminho.startsWith("/quadros")) return ["Quais são minhas tarefas?", "O que está atrasado nos quadros?", "Cria uma tarefa para amanhã", "Marca uma tarefa como concluída"];
+  if (caminho.startsWith("/municipes")) return ["Abre o prontuário de um munícipe", "Registra uma ligação no prontuário", "Quem mais trouxe demandas este ano?"];
+  if (caminho.startsWith("/mapa")) return ["Quais bairros têm mais demandas abertas?", "Onde estão as atrasadas?"];
+  if (caminho.startsWith("/demandas")) return ["Quero cadastrar uma demanda", "Quais estão atrasadas?", "Quais estão sem responsável?", "O que vence nesta semana?"];
+  return ["Quero cadastrar uma demanda", "Resume meu dia", "O que precisa de atenção hoje?", "Como foi este mês?"];
 }
 
-interface Balao { texto: string; id: number; paraConversa?: boolean }
+interface Balao { texto: string; id: number; paraConversa?: boolean; acao?: { rotulo: string; pergunta?: string; oficina?: boolean } }
 
 export function Jotinha() {
   const { user, profile } = useAuth();
@@ -128,6 +134,7 @@ export function Jotinha() {
   const [arrastando, setArrastando] = useState<{ x: number; y: number } | null>(null);
   /** Formulário que o Jotinha abriu para preencher junto (a chave recria o diálogo a cada pedido) */
   const [formJotinha, setFormJotinha] = useState<{ chave: number; assistente: { voz: boolean; valores?: Record<string, string>; relato?: string } } | null>(null);
+  const formAbertoRef = useRef(formJotinha); formAbertoRef.current = formJotinha;
   const ultimaFala = useRef(0);
   const nomeAtual = useRef(primeiro);
   nomeAtual.current = primeiro;
@@ -178,7 +185,7 @@ export function Jotinha() {
   }, []);
 
   /** Mostra um balão (respeita modo foco e o limite do dia, exceto comemorações e piadas). */
-  const falar = useCallback((texto: string, opcoes: { forcar?: boolean; expr?: Expressao; som?: boolean; paraConversa?: boolean; duracao?: number } = {}) => {
+  const falar = useCallback((texto: string, opcoes: { forcar?: boolean; expr?: Expressao; som?: boolean; paraConversa?: boolean; duracao?: number; acao?: Balao["acao"] } = {}) => {
     if (abertoRef.current) return;
     const p = prefsRef.current;
     if (!opcoes.forcar) {
@@ -189,22 +196,32 @@ export function Jotinha() {
       salvarPrefs({ falas: { dia: hoje(), n: n + 1 } });
     }
     ultimaFala.current = Date.now();
-    setBalao({ texto, id: Date.now(), paraConversa: opcoes.paraConversa });
+    setBalao({ texto, id: Date.now(), paraConversa: opcoes.paraConversa, acao: opcoes.acao });
     if (opcoes.som && p.som) tocarSom();
     expressar(opcoes.expr || "falando", 2600);
     window.clearTimeout(timerBalao.current);
     timerBalao.current = window.setTimeout(() => setBalao(null), opcoes.duracao ?? 9000);
   }, [salvarPrefs, expressar]);
 
-  /** Piadinha por conta própria: vem da IA (com reserva local), toca o som e fica guardada para a conversa. */
+  /** Piadinha: sempre nova, da IA (que recebe as últimas para não repetir); toca o som e fica guardada para a conversa.
+   *  Sem IA no momento, não conta nada (nada de piada repetida de reserva). */
   const contarPiada = useCallback(async (forcar = false) => {
     const p = prefsRef.current;
     const n = p.piadas.dia === hoje() ? p.piadas.n : 0;
     if (!forcar && (p.foco || p.escondido || n >= MAX_PIADAS_DIA)) return false;
     expressar("pensando", 8000);
     let texto: string;
-    try { texto = (await pedirPiada(momentoDoDia())).piada; } catch { texto = gracinha(); }
-    salvarPrefs({ piadas: { dia: hoje(), n: n + 1 } });
+    try { texto = (await pedirPiada(momentoDoDia(), p.piadasContadas.slice(-20))).piada; }
+    catch {
+      expressar("duvida", 2500);
+      if (forcar) {
+        const aviso = "Minha veia cômica deu tela azul agora 😅 Tenta de novo daqui a pouco?";
+        if (abertoRef.current) setInjetar({ id: novoId(), texto: aviso }); else falar(aviso, { forcar: true, expr: "duvida" });
+      }
+      return false;
+    }
+    // Pedida na hora não gasta a cota das espontâneas
+    salvarPrefs((x) => ({ piadas: { dia: hoje(), n: forcar ? n : n + 1 }, piadasContadas: [...x.piadasContadas, texto].slice(-20) }));
     if (abertoRef.current) { setInjetar({ id: novoId(), texto }); expressar("piscando", 2500); return true; }
     setNaoLida(texto);
     // Em outra aba do navegador: o som avisa e o título ganha 💬 até a pessoa voltar
@@ -222,11 +239,12 @@ export function Jotinha() {
       const p = prefsRef.current;
       const n = p.piadas.dia === hoje() ? p.piadas.n : 0;
       if (n >= MAX_PIADAS_DIA) return; // por hoje chega
-      if (abertoRef.current || p.foco || p.escondido || estadoLigacao().ativo) { agendar(minutos(3, 6)); return; }
-      await contarPiada();
-      agendar(minutos(30, 60));
+      // Só com a pessoa por aqui (aba visível), painel fechado e sem ligação
+      if (abertoRef.current || p.foco || p.escondido || estadoLigacao().ativo || document.visibilityState !== "visible") { agendar(minutos(5, 10)); return; }
+      const contou = await contarPiada();
+      agendar(contou ? minutos(100, 160) : minutos(30, 50));
     };
-    agendar(minutos(6, 12));
+    agendar(minutos(25, 45));
     const voltou = () => { if (document.visibilityState === "visible" && document.title.startsWith("💬 ")) document.title = document.title.slice(3); };
     document.addEventListener("visibilitychange", voltou);
     const agora = () => { contarPiada(true); };
@@ -244,17 +262,18 @@ export function Jotinha() {
     return () => window.clearTimeout(t);
   }, [user, !!profile]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Dica da tela: no máximo uma por tela por dia (e às vezes nem isso)
+  // Dica da tela: ao abrir uma aba, ele oferece como pode ajudar ali (uma vez por tela por dia)
   useEffect(() => {
     if (!user) return;
     const rota = local.pathname.split("/").slice(0, 2).join("/") || "/";
     if (prefs.dicas[rota] === hoje()) return;
     const dica = dicaDaTela(local.pathname);
-    if (!dica || Math.random() > 0.45) return;
+    if (!dica) return;
     const t = window.setTimeout(() => {
+      if (abertoRef.current || estadoLigacao().ativo) return;
       salvarPrefs((p) => ({ dicas: { ...p.dicas, [rota]: hoje() } }));
-      falar(dica, { expr: "ideia" });
-    }, 6000);
+      falar(dica.texto, { expr: "ideia", duracao: 14_000, acao: dica.acao ? { rotulo: dica.acao, pergunta: dica.pergunta, oficina: !dica.pergunta } : undefined });
+    }, 3500);
     return () => window.clearTimeout(t);
   }, [local.pathname, user]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -290,11 +309,15 @@ export function Jotinha() {
       setFormJotinha({ chave: Date.now(), assistente: { voz: d.voz ?? podeOuvir(), valores: d.valores, relato: d.relato } });
     };
     window.addEventListener("jotinha:abrir-formulario", abrirFormulario);
-    // Demanda salva pelo formulário: comemora com o protocolo no balão
+    // Demanda salva: comemora e pergunta se quer uma tarefa vinculada (só cria se a pessoa quiser).
+    // Numa ligação por voz, quem pergunta é a própria ligação.
     const salvo = (e: Event) => {
+      const doJotinha = !!formAbertoRef.current;
       salvouRef.current = true;
       const { protocolo } = (e as CustomEvent).detail || {};
-      window.setTimeout(() => falar(`Prontinho! Demanda ${protocolo ? `#${protocolo} ` : ""}cadastrada 🎉`, { forcar: true, expr: "feliz", duracao: 12_000 }), 400);
+      if (estadoLigacao().ativo && estadoLigacao().voz) return;
+      window.setTimeout(() => falar(`Prontinho! Demanda ${protocolo ? `#${protocolo} ` : ""}cadastrada 🎉 Quer uma tarefa nos Quadros vinculada a ela?`,
+        { forcar: doJotinha, expr: "feliz", duracao: 20_000, acao: protocolo ? { rotulo: "Responder" } : undefined }), 400);
     };
     window.addEventListener("jotinha:formulario-salvo", salvo);
     (window as any).__jorgeusAjuda = true;
@@ -383,13 +406,17 @@ export function Jotinha() {
               </button>
               <SeloJotinha className="mb-1" />
               <button type="button" className="text-left leading-snug" onClick={() => abrirPainel()}>{balao.texto}</button>
-              {balao.paraConversa && <button type="button" onClick={() => abrirPainel()} className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary hover:bg-primary/15"><MessageCircle className="h-3 w-3" /> Responder ao Jotinha</button>}
+              {balao.acao ? (
+                <button type="button" onClick={() => { const a = balao.acao!; setBalao(null); abrirPainel(a.oficina ? { aba: "oficina" } : { pergunta: a.pergunta }); }}
+                  className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-primary px-2.5 py-0.5 text-[11px] font-semibold text-primary-foreground hover:brightness-110">
+                  <Sparkles className="h-3 w-3" /> {balao.acao.rotulo}
+                </button>
+              ) : balao.paraConversa && <button type="button" onClick={() => abrirPainel()} className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary hover:bg-primary/15"><MessageCircle className="h-3 w-3" /> Responder ao Jotinha</button>}
             </div>
           )}
           <button type="button"
             onPointerDown={aoPressionar} onPointerMove={aoMover} onPointerUp={aoSoltar} onPointerCancel={aoSoltar}
             onClick={() => { if (arrastou.current) { arrastou.current = false; return; } abrirPainel(); }}
-            onDoubleClick={() => falar(gracinha(), { forcar: true, expr: "piscando" })}
             className={cn("group relative block touch-none rounded-full transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               arrastando ? "scale-110 cursor-grabbing" : "cursor-grab hover:scale-105", celular ? "h-14 w-12" : "h-[72px] w-[62px]")}
             aria-label="Falar com o Jotinha (arraste para mudar de lugar)" title="Falar com o Jotinha · arraste para mudar de lugar">
@@ -436,21 +463,34 @@ function CabecalhoPainel({ aba, setAba, prefs, salvarPrefs, onFechar, onPiada }:
   prefs: Prefs; salvarPrefs: (p: Partial<Prefs>) => void; onFechar: () => void; onPiada: () => void;
 }) {
   const status = useStatusJorginho();
+  const { mensagens, pensando } = useConversa();
+  const lig = useAssistente();
+  const podeLimpar = aba === "conversa" && mensagens.length > 0 && !(lig.ativo && lig.modo === "conversa");
   return (
     <div className={cn("border-b border-primary/10 px-4 pb-2 pt-3", FAIXA)}>
       <div className="flex items-center gap-3">
-        <JorginhoAvatar className="h-16 w-14 shrink-0" expressao="acenando" />
+        <JorginhoAvatar className="h-12 w-10 shrink-0 sm:h-16 sm:w-14" expressao="acenando" />
         <div className="min-w-0 flex-1">
-          <SheetTitle className="text-base font-bold tracking-tight">Jotinha</SheetTitle>
-          <SheetDescription className="text-xs">
+          <SheetTitle className="truncate text-base font-bold tracking-tight">Jotinha</SheetTitle>
+          <SheetDescription className="truncate text-xs">
             {status.data && !status.data.ia ? "A IA ainda não foi ligada no servidor"
               : status.data ? `Assessor-mascote · ${status.data.usadasHoje}${status.data.limiteDia ? `/${status.data.limiteDia}` : ""} ${status.data.usadasHoje === 1 ? "conversa" : "conversas"} hoje`
               : "Assessor-mascote do gabinete"}
           </SheetDescription>
         </div>
+        {podeLimpar && (
+          <Button type="button" variant="outline" size="sm" onClick={limparConversa} disabled={pensando}
+            className="h-8 shrink-0 gap-1.5 rounded-full border-primary/30 bg-background/70 px-3 text-xs font-semibold text-primary hover:bg-primary/10 hover:text-primary"
+            title="Começar uma conversa nova (a atual é apagada desta tela)">
+            <SquarePen className="h-3.5 w-3.5" /> Nova conversa
+          </Button>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Opções do Jotinha"><MoreVertical className="h-4 w-4" /></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-60">
+            <DropdownMenuItem onSelect={() => { setAba("conversa"); limparConversa(); }} disabled={!mensagens.length || pensando}>
+              <SquarePen className="mr-2 h-4 w-4" /> Nova conversa
+            </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => { setAba("conversa"); onPiada(); }}>
               <Laugh className="mr-2 h-4 w-4" /> Conta uma piada agora
             </DropdownMenuItem>
@@ -537,7 +577,7 @@ function Conversa({ uid, nome, contexto, perguntaInicial, onPerguntaUsada, injet
             <div className="rounded-2xl rounded-tl-sm bg-muted/60 px-3.5 py-2.5 text-sm">
               {contexto.protocolo
                 ? <>Oi! Vi que você está na demanda <strong>#{contexto.protocolo}</strong>. Posso resumir, rascunhar a resposta ao munícipe ou procurar parecidas.</>
-                : <>Oi{nome ? `, ${nome.split(" ")[0]}` : ""}! Eu sou o Jotinha 👋 Pode me pedir para <strong>cadastrar uma demanda</strong> (e o munícipe, se for novo), <strong>criar uma tarefa</strong> em qualquer quadro, mudar status, prazo ou responsável, registrar uma visita ou um atendimento, abrir o <strong>prontuário</strong> de alguém ou marcar um compromisso — <strong>a gente faz junto</strong>: eu pergunto, você responde (pode ser falando 🎙️) e eu vou preenchendo. Também te conto como estão as demandas, a agenda e os números do gabinete.</>}
+                : <>Oi{nome ? `, ${nome.split(" ")[0]}` : ""}! Eu sou o Jotinha 👋 Faço com você: <strong>cadastrar demandas</strong> (e o munícipe, se for novo), <strong>tarefas nos Quadros</strong> (criar, mover, concluir), atividades na demanda e no <strong>prontuário</strong>, compromissos na agenda (marcar, remarcar, desmarcar ou <strong>pedir horário</strong>) e rascunhos de <strong>WhatsApp</strong>. Também trago números e análises do gabinete. Pode falar 🎙️ ou digitar — nada é salvo sem você confirmar.</>}
             </div>
             <div className="flex flex-wrap gap-1.5">
               {podeOuvir() && (
@@ -550,7 +590,7 @@ function Conversa({ uid, nome, contexto, perguntaInicial, onPerguntaUsada, injet
             </div>
           </div>
         )}
-        {msgs.map((m) => (
+        {msgs.map((m, im) => (
           <div key={m.id} className={cn("flex", m.role === "user" ? "justify-end" : "justify-start gap-2")}>
             {m.role === "assistant" && <JorginhoAvatar className="mt-0.5 h-9 w-8 shrink-0" expressao={m.erro ? "erro" : "normal"} parado />}
             <div className={cn("max-w-[85%] space-y-2 text-sm", m.role === "user" ? "rounded-2xl rounded-br-sm bg-primary px-3.5 py-2 text-primary-foreground" : "min-w-0")}>
@@ -560,6 +600,7 @@ function Conversa({ uid, nome, contexto, perguntaInicial, onPerguntaUsada, injet
                 </div>
               )}
               {m.acoes?.map((a, i) => {
+                if (a.acao.tipo === "whatsapp") return <CartaoWhatsApp key={i} acao={a.acao} />;
                 const d = descreverAcao(a.acao);
                 return (
                   <div key={i} className={cn(SUPERFICIE, "rounded-xl p-3 shadow-sm")}>
@@ -578,6 +619,17 @@ function Conversa({ uid, nome, contexto, perguntaInicial, onPerguntaUsada, injet
                   </div>
                 );
               })}
+              {/* Respostas rápidas: só na última mensagem (depois somem) */}
+              {m.respostas?.length && im === msgs.length - 1 && !pensando ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {m.respostas.map((r, k) => (
+                    <button key={r.rotulo} type="button" onClick={() => usarResposta(r)}
+                      className={cn("rounded-full px-3 py-1 text-xs font-medium", k === 0 ? "bg-primary text-primary-foreground hover:brightness-110" : "border bg-card text-muted-foreground hover:text-foreground")}>
+                      {r.rotulo}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
             </div>
           </div>
         ))}
@@ -601,12 +653,30 @@ function Conversa({ uid, nome, contexto, perguntaInicial, onPerguntaUsada, injet
             </Button>
           )}
         </div>
-        <div className="mt-1.5 flex items-center justify-between text-[10.5px] text-muted-foreground">
-          <span>Ele só vê o que você já pode ver. Nada é salvo sem você confirmar.</span>
-          {msgs.length > 0 && <button type="button" onClick={limparConversa} className="inline-flex items-center gap-0.5 hover:text-foreground"><RotateCcw className="h-3 w-3" /> nova conversa</button>}
-        </div>
+        <p className="mt-1.5 text-[10.5px] text-muted-foreground">Ele só vê o que você já pode ver. Nada é salvo sem você confirmar.</p>
       </form>
     </>
+  );
+}
+
+/** Rascunho de WhatsApp: a pessoa ajusta o texto e abre no WhatsApp (ou copia). Nada é enviado sozinho. */
+function CartaoWhatsApp({ acao }: { acao: Extract<NonNullable<Mensagem["acoes"]>[number]["acao"], { tipo: "whatsapp" }> }) {
+  const [texto, setTexto] = useState(acao.mensagem);
+  const copiar = async () => {
+    try { await navigator.clipboard.writeText(texto); toast.success("Mensagem copiada"); } catch { toast.error("Não consegui copiar"); }
+  };
+  return (
+    <div className={cn(SUPERFICIE, "rounded-xl p-3 shadow-sm")}>
+      <p className="flex items-center gap-1.5 text-xs font-semibold"><MessageCircle className="h-3.5 w-3.5 text-emerald-600" /> WhatsApp para {acao.municipeNome} · #{acao.protocolo}</p>
+      <Textarea value={texto} onChange={(e) => setTexto(e.target.value)} rows={5} className="mt-2 resize-y text-xs leading-relaxed" aria-label="Mensagem do WhatsApp (pode editar)" />
+      {!acao.telefone && <p className="mt-1 text-[11px] text-muted-foreground">O munícipe não tem celular no cadastro: escolha o contato no WhatsApp.</p>}
+      <div className="mt-2 flex justify-end gap-2">
+        <Button size="sm" variant="ghost" className="h-7 gap-1" onClick={copiar}><Copy className="h-3.5 w-3.5" /> Copiar</Button>
+        <Button size="sm" asChild className="h-7 gap-1 bg-emerald-600 text-white hover:bg-emerald-700">
+          <a href={linkWhatsApp(acao, texto)} target="_blank" rel="noopener noreferrer"><Send className="h-3.5 w-3.5" /> Abrir no WhatsApp</a>
+        </Button>
+      </div>
+    </div>
   );
 }
 
