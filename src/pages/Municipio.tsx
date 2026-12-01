@@ -3,6 +3,8 @@ import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Building2, ChevronRight, ExternalLink, FileText, Gavel, HardHat, Landmark, Loader2, MapPin, Phone, RefreshCw, Search, Star, Users } from "lucide-react";
 import { FichaDeputado, FichaObra, ListaProposicoes } from "@/components/municipio/Fichas";
+import { EmendasDoMunicipio } from "@/components/municipio/Emendas";
+import { Banknote } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -110,6 +112,8 @@ export default function MunicipioPage() {
   const [filtroDep, setFiltroDep] = useState("");
   const [partidoDep, setPartidoDep] = useState<string | null>(null);
   const [soNascidos, setSoNascidos] = useState(false);
+  const [soComEmenda, setSoComEmenda] = useState(false);
+  const [ordemDep, setOrdemDep] = useState<"nome" | "emendas">("nome");
 
   const escolher = (x: TMunicipio) => setParams(x.id === meu?.id ? {} : { ibge: String(x.id) });
   const fixar = async (x: TMunicipio) => {
@@ -125,8 +129,10 @@ export default function MunicipioPage() {
   const deputados = useMemo(() => {
     const f = normalizar(filtroDep.trim());
     const aqui = m ? normalizar(`${m.nome}/${m.uf}`) : "";
-    return (p?.deputados?.lista ?? []).filter((d) => (!partidoDep || d.partido === partidoDep) && (!soNascidos || normalizar(d.nascimento || "") === aqui) && (!f || normalizar(`${d.nome} ${d.nascimento || ""}`).includes(f)));
-  }, [p?.deputados, filtroDep, partidoDep, soNascidos, m]);
+    const l = (p?.deputados?.lista ?? []).filter((d) => (!partidoDep || d.partido === partidoDep) && (!soNascidos || normalizar(d.nascimento || "") === aqui) && (!soComEmenda || !!d.emendas_cidade?.n) && (!f || normalizar(`${d.nome} ${d.nascimento || ""}`).includes(f)));
+    return ordemDep === "emendas" ? [...l].sort((a, b) => (b.emendas_cidade?.empenhado ?? 0) - (a.emendas_cidade?.empenhado ?? 0)) : l;
+  }, [p?.deputados, filtroDep, partidoDep, soNascidos, soComEmenda, ordemDep, m]);
+  const comEmenda = (p?.deputados?.lista ?? []).filter((d) => d.emendas_cidade?.n).length;
 
   const licitacoes = useMemo(() => {
     const l = p?.licitacoes?.lista ?? [];
@@ -184,7 +190,7 @@ export default function MunicipioPage() {
           <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" />
           <span>{painel.isLoading
             ? "Buscando os dados públicos do município (IBGE, PNCP, Obrasgov e Câmara)… pode levar alguns segundos."
-            : `Ainda atualizando ${p!.atualizando!.map((x) => (x === "licitacoes" ? "as licitações (PNCP)" : x === "obras" ? "as obras (Obrasgov)" : x === "deputados" ? "os dados dos deputados" : x === "camara_municipio" ? "as proposições na Câmara" : x)).join(" e ")} — essas fontes são lentas; a tela se atualiza sozinha.`}</span>
+            : `Ainda atualizando ${p!.atualizando!.map((x) => (x === "licitacoes" ? "as licitações (PNCP)" : x === "obras" ? "as obras (Obrasgov)" : x === "deputados" ? "os dados dos deputados" : x === "camara_municipio" ? "as proposições na Câmara" : x === "emendas" ? "as emendas (Portal da Transparência)" : x)).join(" e ")} — essas fontes são lentas; a tela se atualiza sozinha.`}</span>
         </div>
       )}
 
@@ -299,7 +305,19 @@ export default function MunicipioPage() {
                   {x.partido} <strong className="tabular-nums">{x.n}</strong>
                 </button>
               ))}
-              {(partidoDep || soNascidos || filtroDep) && <button type="button" onClick={() => { setPartidoDep(null); setSoNascidos(false); setFiltroDep(""); }} className="px-1 text-[11px] text-muted-foreground underline">limpar</button>}
+              {comEmenda > 0 && (
+                <button type="button" aria-pressed={soComEmenda} onClick={() => setSoComEmenda((v) => !v)}
+                  className={cn("inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium", soComEmenda ? "border-emerald-600 bg-emerald-600 text-white" : "border-emerald-600/40 text-emerald-700 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/30")}>
+                  <Banknote className="h-3 w-3" /> Mandaram emendas para a cidade: {comEmenda}
+                </button>
+              )}
+              {comEmenda > 0 && (
+                <select value={ordemDep} onChange={(e) => setOrdemDep(e.target.value as "nome" | "emendas")} className="h-7 rounded-full border bg-background px-2 text-[11px]" aria-label="Ordenar deputados">
+                  <option value="nome">Ordem: nome</option>
+                  <option value="emendas">Ordem: mais emendas para a cidade</option>
+                </select>
+              )}
+              {(partidoDep || soNascidos || soComEmenda || filtroDep) && <button type="button" onClick={() => { setPartidoDep(null); setSoNascidos(false); setSoComEmenda(false); setFiltroDep(""); }} className="px-1 text-[11px] text-muted-foreground underline">limpar</button>}
             </div>
             {deputados.length === 0 ? <p className="text-sm text-muted-foreground">Nenhum deputado com esse filtro.</p> : (
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -309,7 +327,8 @@ export default function MunicipioPage() {
                     <span className="min-w-0 flex-1 leading-tight">
                       <span className="block truncate text-sm font-medium">{d.nome}</span>
                       <span className="block truncate text-[11px] text-muted-foreground">{d.partido}{d.nascimento ? ` · nasceu em ${d.nascimento}` : ""}</span>
-                      {d.telefone && <span className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground"><Phone className="h-3 w-3" /> {d.telefone}</span>}
+                      {d.emendas_cidade?.n ? <span className="mt-0.5 flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400"><Banknote className="h-3 w-3" /> {formatarReais(d.emendas_cidade.empenhado, true)} para a cidade</span>
+                        : d.telefone && <span className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground"><Phone className="h-3 w-3" /> {d.telefone}</span>}
                     </span>
                     <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
                   </button>
@@ -319,6 +338,13 @@ export default function MunicipioPage() {
             <p className="mt-2 text-[11px] text-muted-foreground">Toque num deputado para ver contato do gabinete, comissões, proposições recentes e as que citam {m?.nome ?? "o município"}.</p>
           </>
         )}
+      </Secao>
+
+      {/* Emendas parlamentares (Portal da Transparência) */}
+      <Secao titulo={`Emendas parlamentares para ${m?.nome ?? "o município"}`} icone={Banknote} fonte="Portal da Transparência (CGU)" link={p?.emendas?.link}
+        atualizado={p?.emendas?.atualizado_em} carregando={atualizando("emendas")} erro={p?.emendas?.erro}>
+        <EmendasDoMunicipio dados={p?.emendas} municipio={m?.nome ?? "a cidade"} carregando={painel.isLoading || atualizando("emendas")}
+          onAbrirDeputado={setDeputadoAberto} deputados={p?.deputados?.lista ?? []} />
       </Secao>
 
       {/* Câmara: proposições que citam a cidade */}
@@ -331,7 +357,7 @@ export default function MunicipioPage() {
       </Secao>
 
       <FichaObra id={obraAberta} onFechar={() => setObraAberta(null)} />
-      <FichaDeputado id={deputadoAberto} municipio={m?.nome} onFechar={() => setDeputadoAberto(null)} />
+      <FichaDeputado id={deputadoAberto} municipio={m?.nome} ibge={m?.id} onFechar={() => setDeputadoAberto(null)} />
 
       {painel.isError && (
         <div className="flex items-center justify-between rounded-lg border border-amber-300/60 bg-amber-50 px-3 py-2 text-sm dark:bg-amber-950/30">

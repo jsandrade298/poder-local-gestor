@@ -104,7 +104,7 @@ function sugestoes(caminho: string, protocolo?: string) {
   if (caminho.startsWith("/analises")) return ["Compare este mês com o anterior", "Qual área tem mais atrasos?", "Quem da equipe está mais sobrecarregado?", "Quanto tempo levamos para concluir?"];
   if (caminho.startsWith("/quadros")) return ["Quais são minhas tarefas?", "O que está atrasado nos quadros?", "Cria uma tarefa para amanhã", "Marca uma tarefa como concluída"];
   if (caminho.startsWith("/municipes")) return ["Abre o prontuário de um munícipe", "Registra uma ligação no prontuário", "Quem mais trouxe demandas este ano?"];
-  if (caminho.startsWith("/municipio")) return ["Quais licitações estão abertas na cidade?", "Tem obra em execução no município?", "Quantos habitantes tem a cidade?", "Compare com Campinas"];
+  if (caminho.startsWith("/municipio")) return ["Quem mais mandou emendas para a cidade?", "Onde faltam emendas, comparando com as nossas demandas?", "Quais licitações estão abertas na cidade?", "Tem obra em execução no município?"];
   if (caminho.startsWith("/mapa")) return ["Quais bairros têm mais demandas abertas?", "Onde estão as atrasadas?"];
   if (caminho.startsWith("/demandas")) return ["Quero cadastrar uma demanda", "Quais estão atrasadas?", "Quais estão sem responsável?", "O que vence nesta semana?"];
   return ["Quero cadastrar uma demanda", "Resume meu dia", "O que precisa de atenção hoje?", "Como foi este mês?"];

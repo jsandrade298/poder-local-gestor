@@ -182,6 +182,7 @@ const FERRAMENTAS = [
   { type: "function", function: { name: "tarefas_do_quadro", description: "Cartões de um quadro (projeto ou 'meu quadro') por etapa, com responsável e prazo; pode filtrar só os atrasados ou de uma pessoa.", parameters: { type: "object", properties: { quadro: { type: "string" }, atrasadas: { type: "boolean" }, responsavel: { type: "string" } }, required: ["quadro"] } } },
   { type: "function", function: { name: "agenda", description: "Compromissos da agenda (mandato e pessoal) a partir de uma data, com hora e se a pessoa pode editar.", parameters: { type: "object", properties: { a_partir_de: { type: "string", description: "AAAA-MM-DD; padrão hoje" }, dias: { type: "integer", minimum: 1, maximum: 14 }, busca: { type: "string", description: "Texto para procurar no título/local" } } } } },
   { type: "function", function: { name: "dados_municipio", description: "Dados públicos de um MUNICÍPIO (cidade): população e PIB (IBGE), licitações com proposta aberta (PNCP), obras com recursos públicos (Obrasgov) e deputados federais do estado (Câmara). Sem nome, usa o município do gabinete. Use para contexto de demandas, análises e para responder sobre a cidade.", parameters: { type: "object", properties: { municipio: { type: "string", description: "Nome do município, ex.: 'Campinas' ou 'Campinas - SP'; vazio = o do gabinete" }, foco: { type: "string", enum: ["resumo", "licitacoes", "obras", "deputados"] }, busca: { type: "string", description: "Palavra para filtrar licitações/obras (ex.: 'asfalto', 'escola')" } } } } },
+  { type: "function", function: { name: "emendas_parlamentares", description: "Emendas parlamentares (Portal da Transparência): quanto cada deputado federal destinou para um município (empenhado e pago), por ano, área (função) e tipo; ou a ficha de emendas de UM deputado (para onde mandou, quanto, áreas). Cruza com as demandas abertas do gabinete por área. Sem município, usa o do gabinete.", parameters: { type: "object", properties: { deputado: { type: "string", description: "Nome do deputado federal (opcional)" }, municipio: { type: "string", description: "Município; vazio = o do gabinete" }, ano: { type: "integer" }, area: { type: "string", description: "Área/função para filtrar, ex.: 'saúde'" }, foco: { type: "string", enum: ["resumo", "ranking", "lista", "cruzamento"] } } } } },
   { type: "function", function: { name: "buscar_municipe", description: "Procura munícipes pelo nome e diz quantas demandas cada um tem (sem dados de contato).", parameters: { type: "object", properties: { nome: { type: "string" } }, required: ["nome"] } } },
   { type: "function", function: { name: "ver_municipe", description: "Prontuário de um munícipe pelo nome: bairro, demandas dele e últimos registros do prontuário (sem dados de contato). Se houver homônimos, devolve a lista para a pessoa escolher.", parameters: { type: "object", properties: { nome: { type: "string" } }, required: ["nome"] } } },
   { type: "function", function: { name: "abrir_tela", description: "Abre na tela uma demanda, o prontuário de um munícipe, um quadro ou uma tela do sistema (não muda nada; abre na hora).", parameters: { type: "object", properties: { demanda: { type: "string", description: "Protocolo" }, municipe: { type: "string", description: "Nome do munícipe" }, quadro: { type: "string", description: "Nome do quadro ('meu quadro' = o pessoal)" }, caminho: { type: "string", enum: ["/inicio", "/demandas", "/municipes", "/quadros", "/agenda", "/mapa", "/analises", "/municipio"] } } } } },
@@ -294,6 +295,26 @@ function oferecerCandidatos(acoes: Acao[], r: { lista: Candidato[]; parecidos?: 
       ? "Ninguém com esse nome exato; estes são parecidos (a voz pode ter trocado letras). Pergunte se é algum deles (os botões já aparecem na tela) ou se é alguém novo."
       : "Há mais de um com esse nome. Pergunte qual (pelo bairro ou pela última demanda); os botões já aparecem na tela.",
   };
+}
+
+/** Chama a função dados-publicos com o login de quem pergunta. */
+async function chamarDadosPublicos(c: Contexto, acao: string, corpo: Record<string, unknown> = {}) {
+  const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/dados-publicos`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${c.token}`, apikey: Deno.env.get("SUPABASE_ANON_KEY")!, "Content-Type": "application/json" },
+    body: JSON.stringify({ acao, ...corpo }),
+  });
+  return await r.json().catch(() => ({}));
+}
+/** Município pelo nome ("Campinas" ou "Campinas - SP"); sem nome = o do gabinete (ibge undefined). */
+async function municipioPorNome(c: Contexto, nome?: string): Promise<{ ibge?: number } | { erro: string } | { varios: string[]; obs: string }> {
+  if (!nome) return {};
+  const r = await chamarDadosPublicos(c, "municipios", { busca: nome });
+  const lista = r.municipios ?? [];
+  if (!lista.length) return { erro: `Não achei o município "${nome}".` };
+  const exato = lista.filter((m: any) => normalizar(m.nome) === normalizar(String(nome).split(/\s*[-/,]\s*/)[0]));
+  if (exato.length > 1 && !/[-/,]/.test(nome)) return { varios: exato.map((m: any) => `${m.nome}/${m.uf}`), obs: "Pergunte de qual estado." };
+  return { ibge: (exato[0] ?? lista[0]).id };
 }
 
 /** Chama a função google-agenda com o login de quem pergunta (as mesmas regras da tela Agenda). */
@@ -506,24 +527,54 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
         link: `/agenda?dia=${de}`,
       };
     }
-    case "dados_municipio": {
-      const chamar = async (acao: string, corpo: Record<string, unknown> = {}) => {
-        const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/dados-publicos`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${c.token}`, apikey: Deno.env.get("SUPABASE_ANON_KEY")!, "Content-Type": "application/json" },
-          body: JSON.stringify({ acao, ...corpo }),
-        });
-        return await r.json().catch(() => ({}));
-      };
-      let ibge: number | undefined;
-      if (a.municipio) {
-        const r = await chamar("municipios", { busca: a.municipio });
-        const lista = r.municipios ?? [];
-        if (!lista.length) return { erro: `Não achei o município "${a.municipio}".` };
-        const exato = lista.filter((m: any) => normalizar(m.nome) === normalizar(String(a.municipio).split(/\s*[-/,]\s*/)[0]));
-        if (exato.length > 1) return { varios: exato.map((m: any) => `${m.nome}/${m.uf}`), obs: "Pergunte de qual estado." };
-        ibge = (exato[0] ?? lista[0]).id;
+    case "emendas_parlamentares": {
+      if (!a.deputado) {
+        const r = await municipioPorNome(c, a.municipio);
+        if ("erro" in r || "varios" in r) return r;
+        const p = await chamarDadosPublicos(c, "painel", r.ibge ? { ibge: r.ibge } : {});
+        if (!p.municipio) return { erro: "O gabinete ainda não definiu o município. Peça para escolher na tela Município.", link: "/municipio" };
+        const e = p.emendas;
+        if (!e) return { erro: p.atualizando?.includes("emendas") ? "Ainda buscando as emendas no Portal da Transparência (pode levar alguns minutos na primeira vez). Peça para perguntar de novo daqui a pouco." : "Sem dados de emendas agora (Portal da Transparência indisponível ou sem chave)." };
+        const f = a.area ? normalizar(a.area) : "";
+        const lista = (e.lista ?? []).filter((x: any) => (!a.ano || x.ano === a.ano) && (!f || normalizar(`${x.funcao} ${x.subfuncao}`).includes(f)));
+        const soma = (xs: any[]) => xs.reduce((t, x) => ({ empenhado: t.empenhado + x.empenhado, pago: t.pago + x.pago_total, n: t.n + 1 }), { empenhado: 0, pago: 0, n: 0 });
+        const porAutor = new Map<string, any[]>();
+        lista.forEach((x: any) => porAutor.set(x.autor, [...(porAutor.get(x.autor) ?? []), x]));
+        return {
+          municipio: `${p.municipio.nome}/${p.municipio.uf}`, anos: e.anos, filtros: { ano: a.ano ?? null, area: a.area ?? null },
+          completo: e.completo, progresso: e.progresso,
+          totais: (a.ano || f) ? soma(lista) : e.totais,
+          ranking_deputados: (a.ano || f ? [...porAutor.entries()].map(([nome, xs]) => ({ nome, ...soma(xs) })).sort((x, y) => y.empenhado - x.empenhado) : e.por_autor).slice(0, a.foco === "ranking" ? 20 : 8),
+          por_area: e.por_funcao?.slice(0, 10), por_tipo: e.por_tipo, para_o_estado: e.para_o_estado,
+          ...(a.foco === "lista" || f ? { emendas: lista.slice(0, 15).map((x: any) => ({ autor: x.autor, ano: x.ano, area: x.funcao, subarea: x.subfuncao, tipo: x.tipo, empenhado: x.empenhado, pago: x.pago_total })) } : {}),
+          ...(a.foco === "cruzamento" || a.foco === "resumo" || !a.foco ? { demandas_x_emendas_por_area: e.cruzamento } : {}),
+          obs: e.obs, link: `/municipio${r.ibge ? `?ibge=${r.ibge}` : ""}`,
+        };
       }
+      // Um deputado: acha o id na Câmara pelo nome
+      const busca = await fetch(`https://dadosabertos.camara.leg.br/api/v2/deputados?nome=${encodeURIComponent(a.deputado)}&itens=10`, { headers: { Accept: "application/json" } }).then((r) => r.json()).catch(() => ({}));
+      const achados = (busca.dados ?? []) as any[];
+      if (!achados.length) return { erro: `Não achei o deputado federal "${a.deputado}" na Câmara.` };
+      if (achados.length > 1 && !achados.some((x) => normalizar(x.nome) === normalizar(a.deputado))) return { varios: achados.map((x) => `${x.nome} (${x.siglaPartido}/${x.siglaUf})`), obs: "Pergunte qual deles." };
+      const dep = achados.find((x) => normalizar(x.nome) === normalizar(a.deputado)) ?? achados[0];
+      const r = await municipioPorNome(c, a.municipio);
+      const ficha = await chamarDadosPublicos(c, "deputado", { id: dep.id, emendas: true, ...("ibge" in r && r.ibge ? { ibge: r.ibge } : {}) });
+      const em = ficha.emendas;
+      if (!em || em.erro) return { deputado: `${dep.nome} (${dep.siglaPartido}/${dep.siglaUf})`, erro: em?.erro || "Sem dados de emendas agora." };
+      const f = a.area ? normalizar(a.area) : "";
+      const lista = (em.lista ?? []).filter((x: any) => (!a.ano || x.ano === a.ano) && (!f || normalizar(`${x.funcao} ${x.subfuncao}`).includes(f)));
+      return {
+        deputado: `${dep.nome} (${dep.siglaPartido}/${dep.siglaUf})`, anos: em.anos, totais: em.totais, por_ano: em.por_ano,
+        para_o_municipio: em.para_o_municipio, principais_destinos: em.por_local?.slice(0, 8), por_area: em.por_funcao?.slice(0, 8), por_tipo: em.por_tipo,
+        emendas: lista.slice(0, 12).map((x: any) => ({ local: x.local, ano: x.ano, area: x.funcao, tipo: x.tipo, empenhado: x.empenhado, pago: x.pago_total, para_o_municipio: x.do_municipio })),
+        contato_gabinete: ficha.gabinete, link_portal: em.link,
+      };
+    }
+    case "dados_municipio": {
+      const chamar = (acao: string, corpo: Record<string, unknown> = {}) => chamarDadosPublicos(c, acao, corpo);
+      const rm = await municipioPorNome(c, a.municipio);
+      if ("erro" in rm || "varios" in rm) return rm;
+      const ibge = rm.ibge;
       const p = await chamar("painel", ibge ? { ibge } : {});
       if (!p.municipio) return { erro: "O gabinete ainda não definiu o município. Peça para escolher na tela Município.", link: "/municipio" };
       const filtro = (t: string) => !a.busca || normalizar(t).includes(normalizar(a.busca));
@@ -538,6 +589,7 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
         const o = (p.obras.lista ?? []).filter((x: any) => filtro(`${x.nome} ${x.descricao}`));
         out.obras = { registros_no_obrasgov: p.obras.total, situacoes_na_amostra: p.obras.situacoes, mostrando: o.slice(0, foco === "obras" ? 10 : 4).map((x: any) => ({ nome: x.nome, situacao: x.situacao, responsavel: x.responsavel, valor_previsto: x.valor_previsto, fim_previsto: x.fim_previsto })) };
       }
+      if (p.emendas && foco === "resumo") out.emendas = { totais: p.emendas.totais, top_deputados: p.emendas.por_autor?.slice(0, 5).map((x: any) => ({ nome: x.nome, partido: x.partido, empenhado: x.empenhado, pago: x.pago })), completo: p.emendas.completo, obs: "Para detalhes use emendas_parlamentares." };
       if (p.deputados && (foco === "resumo" || foco === "deputados")) out.deputados_federais = { uf: p.deputados.uf, total: p.deputados.total, por_partido: p.deputados.por_partido, ...(foco === "deputados" ? { nomes: p.deputados.lista.map((x: any) => `${x.nome} (${x.partido})`) } : {}) };
       return out;
     }
@@ -871,7 +923,8 @@ REGRAS
 9. Para CADASTRAR uma demanda nova, chame abrir_formulario_demanda (abre o formulário e vocês preenchem juntos, conversando). Passe o que a pessoa já contou; não colete os campos aqui no chat. O título é uma manchete curta, nunca o relato.
 10. Análises: traga o número principal, compare com o período anterior quando fizer sentido (chame numeros_do_periodo duas vezes), aponte o que chama atenção (área, bairro, atraso, pessoa sobrecarregada) e termine com uma ação concreta. Para "este mês", "semana passada" etc., calcule as datas a partir de hoje.
 11. Humor: você é simpático, mas aqui o foco é ajudar. Piada só se pedirem.
-12. ANEXOS: quando a mensagem trouxer "[Anexos enviados agora: …]", a pessoa mandou fotos/PDFs/vídeos (você não vê o conteúdo, só os nomes). Só DEMANDAS guardam anexos: (a) para uma demanda nova, chame abrir_formulario_demanda (os arquivos entram no formulário); (b) para uma demanda que já existe, use propor_comentario (tipo "atualizacao", dizendo no texto o que é o anexo) — ao confirmar, o sistema anexa os arquivos na demanda. Se não estiver claro para onde vão, pergunte. Prontuário de munícipe e cartões dos Quadros não aceitam anexos: diga isso e ofereça anexar na demanda relacionada.
+12. EMENDAS E DADOS PÚBLICOS: para emendas use emendas_parlamentares (por município ou por deputado; filtre por ano/área). Ao analisar, CRUZE: compare as emendas por área com as demandas abertas do gabinete (demandas_x_emendas_por_area), cite quem mais mandou recurso, quanto já foi pago x empenhado, e sugira ação concreta (ex.: "Saúde tem 40 demandas abertas e só R$ 200 mil em emendas: vale procurar o gabinete do deputado X, que mais destina para saúde"). Valores em reais, arredondados.
+13. ANEXOS: quando a mensagem trouxer "[Anexos enviados agora: …]", a pessoa mandou fotos/PDFs/vídeos (você não vê o conteúdo, só os nomes). Só DEMANDAS guardam anexos: (a) para uma demanda nova, chame abrir_formulario_demanda (os arquivos entram no formulário); (b) para uma demanda que já existe, use propor_comentario (tipo "atualizacao", dizendo no texto o que é o anexo) — ao confirmar, o sistema anexa os arquivos na demanda. Se não estiver claro para onde vão, pergunte. Prontuário de munícipe e cartões dos Quadros não aceitam anexos: diga isso e ofereça anexar na demanda relacionada.
 ${GUIA_DO_APP}`;
   return base + (contexto?.voz ? `
 MODO LIGAÇÃO: a conversa é por VOZ, como num telefonema; a sua resposta será lida em voz alta.
