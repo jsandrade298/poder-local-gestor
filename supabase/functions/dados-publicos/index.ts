@@ -107,6 +107,92 @@ async function dadosIbge(ibge: number) {
   };
 }
 
+/** Faz as chamadas em grupos (para não derrubar as APIs públicas). */
+async function emLotes<T, R>(itens: T[], tamanho: number, f: (x: T) => Promise<R>) {
+  const saida: R[] = [];
+  for (let i = 0; i < itens.length; i += tamanho) saida.push(...(await Promise.all(itens.slice(i, i + tamanho).map(f))));
+  return saida;
+}
+
+const CAMARA = "https://dadosabertos.camara.leg.br/api/v2";
+/** Naturalidade e contato de cada deputado da UF (para filtrar "nascidos na cidade"). */
+async function detalhesDeputados(ids: number[]) {
+  const dets = await emLotes(ids, 10, (id) => obter(`${CAMARA}/deputados/${id}`, 15_000).then((r: any) => r.dados).catch(() => null));
+  return Object.fromEntries(dets.filter(Boolean).map((d: any) => [d.id, {
+    nascimento: d.municipioNascimento ? `${d.municipioNascimento}/${d.ufNascimento}` : null,
+    email: d.ultimoStatus?.gabinete?.email ?? d.ultimoStatus?.email ?? null, telefone: d.ultimoStatus?.gabinete?.telefone ? `(61) ${d.ultimoStatus.gabinete.telefone}` : null,
+    escolaridade: d.escolaridade ?? null, situacao: d.ultimoStatus?.situacao ?? null,
+  }]));
+}
+
+const TIPOS_PROPOSICAO = new Set(["PL", "PLP", "PEC", "PDL", "REQ", "INC", "RIC", "PRC", "MSC", "MPV", "PLN"]);
+const proposicao = (x: any) => ({ id: x.id, tipo: x.siglaTipo, numero: x.numero, ano: x.ano, ementa: String(x.ementa || "").slice(0, 300), link: `https://www.camara.leg.br/propostas-legislativas/${x.id}` });
+
+/** Ficha do deputado: contato do gabinete, redes, comissões, proposições recentes e as que citam o município. */
+async function fichaDeputado(id: number, municipio?: string) {
+  const [d, orgaos, props, citam] = await Promise.all([
+    obter(`${CAMARA}/deputados/${id}`).then((r: any) => r.dados),
+    obter(`${CAMARA}/deputados/${id}/orgaos?dataInicio=${new Date().getFullYear() - 1}-01-01&itens=100`).then((r: any) => r.dados ?? []).catch(() => []),
+    obter(`${CAMARA}/proposicoes?idDeputadoAutor=${id}&ordem=DESC&ordenarPor=id&itens=40`).then((r: any) => r.dados ?? []).catch(() => []),
+    municipio ? obter(`${CAMARA}/proposicoes?idDeputadoAutor=${id}&keywords=${encodeURIComponent(municipio)}&ordem=DESC&ordenarPor=id&itens=15`).then((r: any) => r.dados ?? []).catch(() => []) : Promise.resolve([]),
+  ]);
+  const u = d.ultimoStatus ?? {};
+  const hoje = hojeISO();
+  const comissoes = (orgaos as any[]).filter((o) => !o.dataFim || o.dataFim >= hoje)
+    .map((o) => ({ sigla: o.siglaOrgao, nome: o.nomeOrgao, cargo: o.titulo }))
+    .filter((o, i, a) => a.findIndex((x) => x.sigla === o.sigla) === i)
+    // Permanentes (CSAUDE, CE…) antes das especiais (PL233823…); titular antes de suplente
+    .sort((a, b) => Number(/\d/.test(a.sigla)) - Number(/\d/.test(b.sigla)) || Number(/suplente/i.test(a.cargo)) - Number(/suplente/i.test(b.cargo)));
+  return {
+    id, nome: u.nome || d.nomeCivil, nome_civil: d.nomeCivil, partido: u.siglaPartido, uf: u.siglaUf, foto: u.urlFoto, situacao: u.situacao, condicao: u.condicaoEleitoral,
+    nascimento: { data: d.dataNascimento, local: d.municipioNascimento ? `${d.municipioNascimento}/${d.ufNascimento}` : null },
+    escolaridade: d.escolaridade,
+    gabinete: u.gabinete ? { sala: u.gabinete.sala, predio: u.gabinete.predio, andar: u.gabinete.andar, telefone: u.gabinete.telefone ? `(61) ${u.gabinete.telefone}` : null, email: u.gabinete.email || u.email } : null,
+    redes: [...(d.redeSocial ?? []), ...(d.urlWebsite ? [d.urlWebsite] : [])],
+    comissoes,
+    proposicoes: (props as any[]).filter((x) => TIPOS_PROPOSICAO.has(x.siglaTipo)).slice(0, 10).map(proposicao),
+    citam_municipio: (citam as any[]).filter((x) => TIPOS_PROPOSICAO.has(x.siglaTipo)).slice(0, 10).map(proposicao),
+    link: `https://www.camara.leg.br/deputados/${id}`,
+  };
+}
+
+/** Proposições na Câmara que citam o município (pelo nome). */
+async function proposicoesDoMunicipio(nome: string) {
+  const r = await obter(`${CAMARA}/proposicoes?keywords=${encodeURIComponent(nome)}&ordem=DESC&ordenarPor=id&itens=60`);
+  const lista = ((r as any).dados ?? []).filter((x: any) => TIPOS_PROPOSICAO.has(x.siglaTipo)).slice(0, 25).map(proposicao);
+  return { lista, fonte: "Câmara dos Deputados", link: `https://www.camara.leg.br/busca-portal/proposicoes/pesquisa-simplificada?q=${encodeURIComponent(nome)}` };
+}
+
+/** Ficha completa da obra: execução, prazos, quem faz, contratos, empenhos e paralisações. */
+async function fichaObra(id: string) {
+  const base = "https://api-publica.obrasgov.gestao.gov.br/obras";
+  const q = `id_projeto_investimento=${encodeURIComponent(id)}`;
+  const pegar = (ep: string) => obter(`${base}/${ep}?${q}&pagina=1&tamanho_da_pagina=50`, 20_000).then((r: any) => r.data ?? []).catch(() => []);
+  const [proj, exec, contratos, empenhos, hist] = await Promise.all([
+    obter(`${base}/projeto-investimento?${q}`).then((r: any) => r.data?.[0]),
+    pegar("execucao-fisica"), pegar("contrato"), pegar("empenho"), pegar("historico-situacao-cancelada-paralisada"),
+  ]);
+  if (!proj) throw new Erro(404, "Obra não encontrada no Obrasgov.");
+  const ex = (exec as any[]).sort((a, b) => String(b.dt_atualizacao_execucao).localeCompare(String(a.dt_atualizacao_execucao)))[0];
+  const soma = (k: string) => (empenhos as any[]).reduce((s, e) => s + (Number(e[k]) || 0), 0);
+  const nomes = (xs: any[] | undefined, k: string) => [...new Set((xs ?? []).map((x) => x[k]).filter(Boolean))];
+  return {
+    id, nome: proj.desc_nome, descricao: proj.desc_projeto, funcao_social: proj.desc_funcao_social, meta: proj.desc_meta_global,
+    situacao: proj.situacao, especie: proj.especie_intervencao, natureza: proj.natureza_intervencao,
+    endereco: [proj.desc_endereco, proj.nr_cep ? `CEP ${proj.nr_cep}` : ""].filter(Boolean).join(" · ") || null,
+    datas: { inicio_previsto: proj.dt_inicial_prevista, fim_previsto: proj.dt_final_prevista, inicio_efetivo: proj.dt_inicial_efetiva, fim_efetivo: proj.dt_final_efetiva, cadastro: proj.dt_cadastro },
+    execucao: ex ? { percentual: ex.percentual_execucao_fisica, instrumento: ex.tipo_instrumento, forma: ex.tipo_forma_execucao, atualizado: ex.dt_atualizacao_execucao, inicio: ex.dt_inicial_execucao, fim: ex.dt_final_execucao } : null,
+    responsavel: proj.organizacao_resp, repassadores: nomes(proj.repassadores, "organizacao_repassador"), executores: nomes(proj.executores, "organizacao_executor"), tomadores: nomes(proj.tomadores, "organizacao_tomador"),
+    investimentos: (proj.investimentos_previstos ?? []).map((i: any) => ({ fonte: i.desc_nome_fonte_recurso, valor: Number(i.vl_investimento_previsto) || 0 })),
+    populacao_beneficiada: proj.populacao_beneficiada, desc_populacao: proj.desc_populacao_beneficiada, empregos: proj.qtd_empregos_gerados,
+    contratos: (contratos as any[]).slice(0, 10).map((c) => ({ numero: c.numero_contrato, objeto: c.objeto_contrato, fornecedor: c.fornecedor_contrato, valor: Number(c.valor_global_contrato) || null, vigencia: [c.vigencia_inicio_contrato, c.vigencia_fim_contrato], situacao: c.situacao_contrato, link: c.link_transparencia })),
+    empenhos: empenhos.length ? { quantidade: empenhos.length, empenhado: soma("valor_empenho"), liquidado: soma("liquidado"), pago: soma("pago"), com_emenda: (empenhos as any[]).filter((e) => e.codigo_autor_emenda).length } : null,
+    paralisacoes: (hist as any[]).slice(0, 10).map((h) => ({ data: h.data_historico_situacao_investimento, descricao: h.descricao_historico_situacao_investimento, justificativa: h.justificativa_cancelada_paralisada })),
+    observacoes: proj.obs_pertinentes_intervencao,
+    fonte: "Obrasgov.br", link: "https://obrasgov.gestao.gov.br/obrasgov/",
+  };
+}
+
 async function deputadosDaUf(uf: string) {
   const d = await obter(`https://dadosabertos.camara.leg.br/api/v2/deputados?siglaUf=${uf}&ordem=ASC&ordenarPor=nome&itens=100`);
   const lista = ((d as any).dados ?? []).map((x: any) => ({ id: x.id, nome: x.nome, partido: x.siglaPartido, foto: x.urlFoto, link: `https://www.camara.leg.br/deputados/${x.id}` }));
@@ -117,11 +203,11 @@ async function deputadosDaUf(uf: string) {
 
 async function obrasDoMunicipio(ibge: number) {
   const base = "https://api-publica.obrasgov.gestao.gov.br/obras";
-  const g = await obter(`${base}/geometria?cod_ibge=${ibge}&pagina=1&tamanho_da_pagina=60`);
-  const ids = [...new Set<string>(((g as any).data ?? []).map((x: any) => String(x.id_projeto_investimento)))].slice(0, 24);
-  const projetos = (await Promise.all(ids.map((id) =>
+  const g = await obter(`${base}/geometria?cod_ibge=${ibge}&pagina=1&tamanho_da_pagina=200`);
+  const ids = [...new Set<string>(((g as any).data ?? []).map((x: any) => String(x.id_projeto_investimento)))].slice(0, 80);
+  const projetos = (await emLotes(ids, 12, (id) =>
     obter(`${base}/projeto-investimento?id_projeto_investimento=${encodeURIComponent(id)}`, 15_000).then((r: any) => r.data?.[0]).catch(() => null),
-  ))).filter(Boolean);
+  )).filter(Boolean);
   const ordem = (s: string) => (/execu/i.test(s) ? 0 : /paralis/i.test(s) ? 1 : /cadastr|licita|contrat/i.test(s) ? 2 : /conclu/i.test(s) ? 4 : 3);
   const lista = projetos.map((p: any) => ({
     id: p.id_projeto_investimento, nome: p.desc_nome, descricao: String(p.desc_projeto || "").slice(0, 300), situacao: p.situacao || "–",
@@ -231,19 +317,46 @@ Deno.serve(async (req: Request) => {
       if (!m) m = (await municipioDoGabinete(c.admin, c.tenantId, lista)).municipio;
       if (!m) return json({ municipio: null });
       const id = m.id;
-      const [ibge, deputados, obras, licitacoes] = await Promise.all([
+      const [ibge, deputados, obras, licitacoes, camara_municipio] = await Promise.all([
         comCache(c.admin, `ibge:${id}`, VALIDADE.ibge, () => dadosIbge(id)),
         comCache(c.admin, `camara:${m.uf}`, VALIDADE.deputados, () => deputadosDaUf(m!.uf)),
-        comCache(c.admin, `obras:${id}`, VALIDADE.obras, () => obrasDoMunicipio(id), true),
+        comCache(c.admin, `obras2:${id}`, VALIDADE.obras, () => obrasDoMunicipio(id), true),
         comCache(c.admin, `pncp:${id}`, VALIDADE.licitacoes, () => licitacoesDoMunicipio(id), true),
+        comCache(c.admin, `camara-mun:${id}`, VALIDADE.deputados, () => proposicoesDoMunicipio(m!.nome), true),
       ]);
-      const secoes = { ibge, deputados, obras, licitacoes };
+      // Naturalidade e contato dos deputados (70 chamadas): em segundo plano, guardado por uma semana
+      const ids = ((deputados.dados as any)?.lista ?? []).map((x: any) => x.id as number);
+      const det = ids.length ? await comCache(c.admin, `camara-det:${m.uf}`, 7 * 24 * HORA, () => detalhesDeputados(ids), true) : null;
+      if (det?.dados && deputados.dados) {
+        const d = det.dados as Record<string, any>;
+        (deputados.dados as any).lista = (deputados.dados as any).lista.map((x: any) => ({ ...x, ...(d[x.id] ?? {}) }));
+        (deputados.dados as any).nascidos_aqui = (deputados.dados as any).lista.filter((x: any) => x.nascimento && normalizar(x.nascimento) === normalizar(`${m!.nome}/${m!.uf}`)).length;
+      }
+      const secoes = { ibge, deputados, obras, licitacoes, camara_municipio };
+      if (det?.atualizando) (deputados as any).atualizando = true;
       if (ibge.dados) (ibge.dados as any).link = `https://cidades.ibge.gov.br/brasil/${m.uf.toLowerCase()}/${normalizar(m.nome).replace(/[^a-z0-9]+/g, "-")}/panorama`;
       return json({
         municipio: m,
         ...Object.fromEntries(Object.entries(secoes).map(([k, v]) => [k, v.dados ? { ...(v.dados as object), atualizado_em: v.atualizado_em, erro: (v as any).erro } : null])),
         atualizando: Object.entries(secoes).filter(([, v]) => v.atualizando).map(([k]) => k),
       });
+    }
+
+    if (body.acao === "obra") {
+      const id = String(body.id || "").slice(0, 40);
+      if (!/^[\d.\-]+$/.test(id)) throw new Erro(400, "Obra inválida.");
+      const r = await comCache(c.admin, `obra:${id}`, VALIDADE.obras, () => fichaObra(id));
+      if (!r.dados) throw new Erro(502, "O Obrasgov não respondeu agora. Tente de novo.");
+      return json({ ...(r.dados as object), atualizado_em: r.atualizado_em });
+    }
+
+    if (body.acao === "deputado") {
+      const id = Number(body.id);
+      if (!id) throw new Erro(400, "Deputado inválido.");
+      const municipio = typeof body.municipio === "string" ? body.municipio.slice(0, 80) : "";
+      const r = await comCache(c.admin, `deputado:${id}:${normalizar(municipio)}`, VALIDADE.deputados, () => fichaDeputado(id, municipio));
+      if (!r.dados) throw new Erro(502, "A Câmara não respondeu agora. Tente de novo.");
+      return json({ ...(r.dados as object), atualizado_em: r.atualizado_em });
     }
 
     throw new Erro(400, "Ação inválida");
