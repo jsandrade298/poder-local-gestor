@@ -292,19 +292,32 @@ const mesmoAutor = (dito: string, doPortal: string) => {
   return !!a && !!b && (a === b || b.startsWith(a + " ") || a.startsWith(b + " "));
 };
 
-/** Todas as emendas de um autor num ano (todas as páginas). */
+/** Amostra crua de respostas do Portal (para conferir formato), guardada em dados_publicos_cache "teste:portal". */
+let diagnostico: { admin: SupabaseClient; feito: boolean } | null = null;
+
+/** Todas as emendas de um autor num ano (todas as páginas). O Portal guarda nomes em MAIÚSCULAS. */
 async function buscarEmendasDoAutor(nome: string, ano: number): Promise<Emenda[]> {
-  const todas: Emenda[] = [];
-  let tamanho = 0;
-  for (let pagina = 1; pagina <= 30; pagina++) {
-    const d = await portal(`/emendas?nomeAutor=${encodeURIComponent(nome)}&ano=${ano}&pagina=${pagina}`);
-    const lista = Array.isArray(d) ? d : [];
-    if (pagina === 1) tamanho = lista.length;
-    todas.push(...lista.map(emendaDoPortal));
-    if (!lista.length || lista.length < tamanho) break;
+  const semAcento = nome.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const variantes = [...new Set([nome.toUpperCase(), semAcento.toUpperCase(), nome])];
+  for (const v of variantes) {
+    const todas: Emenda[] = [];
+    let tamanho = 0, cru: unknown = null;
+    for (let pagina = 1; pagina <= 30; pagina++) {
+      const d = await portal(`/emendas?nomeAutor=${encodeURIComponent(v)}&ano=${ano}&pagina=${pagina}`);
+      const lista = Array.isArray(d) ? d : [];
+      if (pagina === 1) { tamanho = lista.length; cru = Array.isArray(d) ? lista.slice(0, 2) : d; }
+      todas.push(...lista.map(emendaDoPortal));
+      if (!lista.length || lista.length < tamanho) break;
+    }
+    if (diagnostico && !diagnostico.feito) {
+      diagnostico.feito = true;
+      await gravarCache(diagnostico.admin, "teste:portal", { nome: v, ano, quantidade: todas.length, amostra_crua: cru, autores: [...new Set(todas.map((e) => e.autor))].slice(0, 5), locais: [...new Set(todas.map((e) => e.local))].slice(0, 8) });
+    }
+    // O filtro do Portal é "contém": fica só com o autor certo
+    const doAutor = todas.filter((e) => mesmoAutor(nome, e.autor));
+    if (doAutor.length) return doAutor;
   }
-  // O filtro do Portal é "contém": fica só com o autor certo
-  return todas.filter((e) => mesmoAutor(nome, e.autor));
+  return [];
 }
 
 const chaveAutor = (nome: string, ano: number) => `emendas:${normalizar(nome).replace(/[^a-z0-9]+/g, "-")}:${ano}`;
@@ -316,6 +329,8 @@ async function emendasDoAutor(admin: SupabaseClient, nome: string, ano: number) 
 
 /** Busca, em lote, os autores/anos que faltam no cache (com trava para não rodar dois lotes juntos). */
 async function completarEmendas(admin: SupabaseClient, uf: string, pendentes: { nome: string; ano: number }[]) {
+  const d = await lerCache(admin, "teste:portal");
+  if (venceu(d, HORA)) diagnostico = { admin, feito: false };
   const trava = `trava:emendas:${uf}`;
   const t = await lerCache(admin, trava);
   if (t && Date.now() - new Date(t.atualizado_em).getTime() < 100_000) return;
@@ -447,7 +462,9 @@ async function testarTransferegov(admin: SupabaseClient) {
   try {
     const r = await fetch("https://api.transferegov.gestao.gov.br/transferenciasespeciais/plano_acao_especial?limit=1", { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
     const corpo = await r.text();
-    resultado = { status: r.status, bloqueado: /cloudflare|attention required|you have been blocked/i.test(corpo), tipo: r.headers.get("content-type"), amostra: corpo.slice(0, 400) };
+    let linha: unknown = null;
+    try { linha = JSON.parse(corpo)?.[0] ?? null; } catch { /* não é JSON */ }
+    resultado = { status: r.status, bloqueado: /cloudflare|attention required|you have been blocked/i.test(corpo), tipo: r.headers.get("content-type"), amostra: corpo.slice(0, 400), linha };
   } catch (e: any) { resultado = { erro: e?.message || "falhou" }; }
   console.log("teste transferegov:", JSON.stringify(resultado).slice(0, 300));
   await gravarCache(admin, "teste:transferegov", resultado);
