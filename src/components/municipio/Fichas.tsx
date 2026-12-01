@@ -2,7 +2,9 @@ import type { ReactNode } from "react";
 import { AlertTriangle, Building, CalendarRange, ExternalLink, FileText, Loader2, Mail, MapPin, Phone, Users } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { dataCurta, formatarNumero, formatarReais, useFichaDeputado, useFichaObra, type Proposicao } from "@/hooks/useDadosPublicos";
+import { dataCurta, formatarNumero, formatarReais, useEmendasDeputado, useFichaDeputado, useFichaObra, type Proposicao } from "@/hooks/useDadosPublicos";
+import { EmendasNaFicha } from "./Emendas";
+import { Banknote } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /** Fichas de detalhe da tela Município: obra (Obrasgov) e deputado federal (Câmara). */
@@ -133,8 +135,9 @@ export function FichaObra({ id, onFechar }: { id: string | null; onFechar: () =>
   );
 }
 
-export function FichaDeputado({ id, municipio, onFechar }: { id: number | null; municipio?: string; onFechar: () => void }) {
+export function FichaDeputado({ id, municipio, ibge, onFechar }: { id: number | null; municipio?: string; ibge?: number | null; onFechar: () => void }) {
   const { data: d, isLoading, isError, error } = useFichaDeputado(id, municipio);
+  const emendas = useEmendasDeputado(id ? d?.nome : null, ibge);
   return (
     <Sheet open={!!id} onOpenChange={(v) => !v && onFechar()}>
       <SheetContent className="flex w-full flex-col gap-0 overflow-y-auto p-0 sm:max-w-xl">
@@ -164,6 +167,9 @@ export function FichaDeputado({ id, municipio, onFechar }: { id: number | null; 
               <Linha rotulo="Nome civil" valor={d.nome_civil} />
               <Linha rotulo="Nasceu em" valor={[d.nascimento.local, d.nascimento.data ? dataCurta(d.nascimento.data) : null].filter(Boolean).join(", ")} />
               <Linha rotulo="Escolaridade" valor={d.escolaridade} />
+            </Bloco>
+            <Bloco titulo="Emendas parlamentares" icone={Banknote}>
+              <EmendasNaFicha dados={emendas.data} carregando={emendas.isLoading} erro={emendas.isError ? (emendas.error as Error)?.message : undefined} />
             </Bloco>
             {municipio && (
               <Bloco titulo={`Proposições que citam ${municipio}`} icone={MapPin}>

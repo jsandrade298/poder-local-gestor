@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { ChevronRight, Gavel, HardHat, Landmark, Loader2, Users } from "lucide-react";
+import { Banknote, ChevronRight, Gavel, HardHat, Landmark, Loader2, Users } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -57,9 +57,10 @@ export function NossoMunicipio() {
             <ul className="divide-y">
               {linha(Gavel, "Licitações com proposta aberta", formatarNumero(p?.licitacoes?.total), !p?.licitacoes && !!p?.atualizando?.includes("licitacoes"))}
               {linha(HardHat, "Obras registradas (Obrasgov)", formatarNumero(p?.obras?.total), !p?.obras && !!p?.atualizando?.includes("obras"))}
+              {p?.emendas && linha(Banknote, `Emendas para a cidade (${p.emendas.anos.join("–")})`, formatarReais(p.emendas.totais.empenhado, true), !p.emendas.completo && !p.emendas.totais.n)}
               {linha(Users, `Deputados federais (${p?.deputados?.uf ?? "UF"})`, formatarNumero(p?.deputados?.total))}
             </ul>
-            <p className="mt-1 text-[11px] text-muted-foreground">Fontes: IBGE, PNCP, Obrasgov e Câmara dos Deputados.</p>
+            <p className="mt-1 text-[11px] text-muted-foreground">Fontes: IBGE, PNCP, Obrasgov, Câmara e Portal da Transparência.</p>
           </>
         )}
       </CardContent>

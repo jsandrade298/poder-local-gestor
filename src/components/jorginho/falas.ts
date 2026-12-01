@@ -52,6 +52,7 @@ export const DICAS: Record<string, Dica[]> = {
   "/municipio": [
     { texto: "Posso procurar licitações abertas por assunto — asfalto, escola, saúde — e cruzar com as demandas.", pergunta: "Quais licitações abertas na cidade têm a ver com as nossas demandas?", acao: "Cruzar com demandas" },
     { texto: "Quer saber das obras em execução na cidade? Eu trago a lista com valor e previsão.", pergunta: "Quais obras estão em execução no município?", acao: "Obras em execução" },
+    { texto: "Posso cruzar as emendas que chegaram à cidade com as nossas demandas por área e dizer onde falta recurso.", pergunta: "Cruze as emendas parlamentares para a cidade com as nossas demandas por área", acao: "Cruzar emendas" },
   ],
   "/mapa": [
     { texto: "Quer saber quais bairros concentram mais demandas abertas?", pergunta: "Quais bairros têm mais demandas abertas?", acao: "Ranking de bairros" },
