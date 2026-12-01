@@ -543,7 +543,9 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
         return {
           municipio: `${p.municipio.nome}/${p.municipio.uf}`, anos: e.anos, filtros: { ano: a.ano ?? null, area: a.area ?? null },
           completo: e.completo, progresso: e.progresso,
-          totais: (a.ano || f) ? soma(lista) : e.totais,
+          totais_com_local_na_cidade: (a.ano || f) ? soma(lista) : e.totais,
+          emendas_pix_para_a_prefeitura: { ...e.pix?.totais, por_parlamentar: e.pix?.por_parlamentar?.slice(0, 10), por_area: e.pix?.por_area?.slice(0, 8), por_ano: e.pix?.por_ano, ...(a.foco === "lista" || f || a.ano ? { lista: (e.pix?.lista ?? []).filter((x: any) => (!a.ano || x.ano === a.ano) && (!f || normalizar(x.areas.join(" ")).includes(f))).slice(0, 15).map((x: any) => ({ parlamentar: x.parlamentar, ano: x.ano, valor: x.valor, areas: x.areas, situacao: x.situacao })) } : {}) },
+          quem_mais_mandou_total: e.quem_mandou?.slice(0, a.foco === "ranking" ? 20 : 8).map((x: any) => ({ nome: x.nome, partido: x.partido, total: x.total, pix: x.pix, com_local_na_cidade: x.portal })),
           ranking_deputados: (a.ano || f ? [...porAutor.entries()].map(([nome, xs]) => ({ nome, ...soma(xs) })).sort((x, y) => y.empenhado - x.empenhado) : e.por_autor).slice(0, a.foco === "ranking" ? 20 : 8),
           por_area: e.por_funcao?.slice(0, 10), por_tipo: e.por_tipo, para_o_estado: e.para_o_estado,
           ...(a.foco === "lista" || f ? { emendas: lista.slice(0, 15).map((x: any) => ({ autor: x.autor, ano: x.ano, area: x.funcao, subarea: x.subfuncao, tipo: x.tipo, empenhado: x.empenhado, pago: x.pago_total })) } : {}),
@@ -565,7 +567,7 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
       const lista = (em.lista ?? []).filter((x: any) => (!a.ano || x.ano === a.ano) && (!f || normalizar(`${x.funcao} ${x.subfuncao}`).includes(f)));
       return {
         deputado: `${dep.nome} (${dep.siglaPartido}/${dep.siglaUf})`, anos: em.anos, totais: em.totais, por_ano: em.por_ano,
-        para_o_municipio: em.para_o_municipio, principais_destinos: em.por_local?.slice(0, 8), por_area: em.por_funcao?.slice(0, 8), por_tipo: em.por_tipo,
+        para_o_municipio: em.para_o_municipio, pix: { total: em.pix?.totais, para_o_municipio: em.pix?.para_o_municipio, principais_destinos: em.pix?.por_destino?.slice(0, 8) }, principais_destinos: em.por_local?.slice(0, 8), por_area: em.por_funcao?.slice(0, 8), por_tipo: em.por_tipo,
         emendas: lista.slice(0, 12).map((x: any) => ({ local: x.local, ano: x.ano, area: x.funcao, tipo: x.tipo, empenhado: x.empenhado, pago: x.pago_total, para_o_municipio: x.do_municipio })),
         contato_gabinete: ficha.gabinete, link_portal: em.link,
       };

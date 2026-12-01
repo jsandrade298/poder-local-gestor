@@ -7,17 +7,22 @@ export interface Municipio { id: number; nome: string; uf: string }
 interface Serie { ano: string; valor: number }
 export interface Licitacao { objeto: string; modalidade: string; orgao: string; unidade: string; esfera: string | null; valor_estimado: number | null; encerra: string | null; link: string }
 export interface Obra { id: string; nome: string; descricao: string; situacao: string; tipo: string; responsavel: string; inicio_previsto: string | null; fim_previsto: string | null; valor_previsto: number | null; fontes: string[] }
-export interface Deputado { id: number; nome: string; partido: string; foto: string; link: string; nascimento?: string | null; email?: string | null; telefone?: string | null; escolaridade?: string | null; emendas_cidade?: { empenhado: number; pago: number; n: number } | null }
+export interface Deputado { id: number; nome: string; partido: string; foto: string; link: string; nascimento?: string | null; email?: string | null; telefone?: string | null; escolaridade?: string | null; emendas_cidade?: { empenhado: number; pago: number; n: number; pix?: number; portal?: number } | null }
 export interface Soma { empenhado: number; liquidado: number; pago: number; n: number }
 export interface Emenda { codigo: string; ano: number; tipo: string; autor: string; numero: string; local: string; funcao: string; subfuncao: string; empenhado: number; liquidado: number; pago: number; restos_pagos: number; pago_total: number; do_municipio?: boolean }
+export interface Pix { ano: number; parlamentar: string; numero: string; situacao: string; valor: number; custeio: number; investimento: number; areas: string[]; plano: string; beneficiario: string; uf: string; impedimento: string | null; do_municipio?: boolean }
+type SomaPix = { nome: string; valor: number; n: number };
 export interface EmendasMunicipio {
+  pix: { totais: { valor: number; n: number }; por_parlamentar: SomaPix[]; por_ano: SomaPix[]; por_area: SomaPix[]; lista: Pix[]; erro?: string; atualizando?: boolean; fonte: string; link: string };
+  quem_mandou: { nome: string; id: number | null; partido: string; portal: number; pix: number; pago: number; n: number; total: number }[];
   anos: number[]; completo: boolean; progresso: { feitos: number; total: number }; totais: Soma;
   por_ano: (Soma & { nome: string })[]; por_autor: (Soma & { id: number; nome: string; partido: string })[]; por_funcao: (Soma & { nome: string })[]; por_tipo: (Soma & { nome: string })[];
   lista: Emenda[]; para_o_estado: Soma;
-  cruzamento: { area: string; demandas_abertas: number; funcao: string | null; empenhado: number; pago: number; n: number }[];
+  cruzamento: { area: string; demandas_abertas: number; funcao: string | null; empenhado: number; pago: number; n: number; pix: number; pix_n: number }[];
   obs: string;
 }
 export interface EmendasDeputado {
+  pix: { totais: { valor: number; n: number }; para_o_municipio: { valor: number; n: number } | null; por_destino: SomaPix[]; por_ano: SomaPix[]; lista: Pix[] };
   anos: number[]; totais: Soma; por_ano: (Soma & { nome: string })[]; para_o_municipio: (Soma & { municipio: string }) | null;
   por_local: (Soma & { nome: string })[]; por_funcao: (Soma & { nome: string })[]; por_tipo: (Soma & { nome: string })[]; lista: Emenda[]; erro?: string; link: string;
 }
