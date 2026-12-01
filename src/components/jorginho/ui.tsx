@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { Keyboard, Loader2, Mic, MicOff, PhoneOff } from "lucide-react";
+import { useRef, type ReactNode } from "react";
+import { Keyboard, Loader2, Mic, MicOff, Paperclip, PhoneOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { JorginhoAvatar, type Expressao } from "./JorginhoAvatar";
@@ -51,12 +51,15 @@ export function BotaoMicrofone({ fase, onClick, tamanho = "md" }: { fase: Fase; 
  * Faixa de "ligação" com o Jotinha: ele, o que disse, o que a pessoa está
  * falando e os controles. `children` vai embaixo (ex.: campo para digitar).
  */
-export function FaixaLigacao({ fase, legenda, ouvido, erro, voz, temVoz, onMic, onAlternarVoz, onDesligar, children, className }: {
+export function FaixaLigacao({ fase, legenda, ouvido, erro, voz, temVoz, onMic, onAlternarVoz, onDesligar, onAnexar, children, className }: {
   fase: Fase; legenda?: string; ouvido?: string; erro?: string | null;
   voz: boolean; temVoz: boolean;
   onMic: () => void; onAlternarVoz?: () => void; onDesligar: () => void;
+  /** Anexar fotos/PDFs (no formulário) */
+  onAnexar?: (arquivos: FileList | null) => void;
   children?: ReactNode; className?: string;
 }) {
+  const seletor = useRef<HTMLInputElement>(null);
   return (
     <div className={cn(SUPERFICIE, "overflow-hidden", className)} data-jotinha-ligacao>
       <div className={cn("flex items-start gap-3 p-3", FAIXA)}>
@@ -79,6 +82,15 @@ export function FaixaLigacao({ fase, legenda, ouvido, erro, voz, temVoz, onMic, 
                 title={voz ? "Desligar a voz e digitar" : "Ligar a voz"} aria-label={voz ? "Desligar a voz" : "Ligar a voz"}>
                 {voz ? <MicOff className="h-3.5 w-3.5" /> : <Keyboard className="h-3.5 w-3.5" />}
               </Button>
+            )}
+            {onAnexar && (
+              <>
+                <input ref={seletor} type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.heic,.mp4,.webm,.ogg,.mov,.m4v" className="hidden"
+                  onChange={(e) => { onAnexar(e.target.files); e.target.value = ""; }} />
+                <Button type="button" size="icon" variant="ghost" className="h-7 w-7" onClick={() => seletor.current?.click()} title="Anexar foto ou documento" aria-label="Anexar foto ou documento">
+                  <Paperclip className="h-3.5 w-3.5" />
+                </Button>
+              </>
             )}
             <Button type="button" size="icon" variant="ghost" className="h-7 w-7 text-destructive hover:bg-destructive/10 hover:text-destructive"
               onClick={onDesligar} title="Encerrar" aria-label="Encerrar a conversa com o Jotinha">

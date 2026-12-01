@@ -8,6 +8,8 @@ import { Chamada } from "./Chamada";
 import { useFormularioAtual } from "./formulario";
 import { ConviteJotinha, FaixaLigacao } from "./ui";
 import { podeOuvir } from "./voz";
+import { toast } from "sonner";
+import { descreverArquivos, filtrarArquivos } from "./anexos";
 
 /**
  * Barra do Jotinha no topo de um formulário: antes, um convite para
@@ -20,6 +22,16 @@ export function BarraJotinha({ className }: { className?: string }) {
   const [texto, setTexto] = useState("");
   const temVoz = podeOuvir();
   if (!form) return null;
+
+  // Anexar pela ligação: os arquivos entram no formulário e o Jotinha fica sabendo
+  const anexar = form.anexar ? (lista: FileList | null) => {
+    const { ok, recusados } = filtrarArquivos(lista);
+    if (recusados) toast.error(`${recusados} arquivo(s) ignorado(s): só fotos, PDFs e vídeos de até 50 MB.`);
+    if (!ok.length) return;
+    form.anexar!(ok);
+    if (a.ativo && a.modo === "formulario" && a.fase !== "pensando") responderAssistente(`Anexei ${descreverArquivos(ok)}.`);
+    else toast.success(`${descreverArquivos(ok)} anexado${ok.length > 1 ? "s" : ""}`);
+  } : undefined;
 
   // A ligação desta tela é a do formulário (na conversa, a ligação aparece no painel)
   if (!a.ativo || a.modo !== "formulario") {
@@ -46,13 +58,13 @@ export function BarraJotinha({ className }: { className?: string }) {
       <Chamada variante="compacta" className={className} fase={a.fase} mudo={a.mudo} erro={a.erro} fala={a.legenda}
         inicio={a.inicio} noAparelho={a.noAparelho}
         onTocar={tocarMicrofone} onMudo={alternarMudo} onDesligar={encerrarAssistente} onDigitar={responderAssistente}
-        onMinimizar={form.global ? minimizarLigacao : undefined} />
+        onMinimizar={form.global ? minimizarLigacao : undefined} onAnexar={anexar} />
     );
   }
   const enviar = () => { if (!texto.trim()) return; responderAssistente(texto); setTexto(""); };
   return (
     <FaixaLigacao className={className} fase={a.fase} legenda={a.legenda || "…"} ouvido={a.ouvido} erro={a.erro}
-      voz={a.voz} temVoz={temVoz} onMic={tocarMicrofone} onAlternarVoz={alternarVoz} onDesligar={encerrarAssistente}>
+      voz={a.voz} temVoz={temVoz} onMic={tocarMicrofone} onAlternarVoz={alternarVoz} onDesligar={encerrarAssistente} onAnexar={anexar}>
       <div className="flex items-center gap-2">
         <input value={texto} onChange={(e) => setTexto(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); enviar(); } }}

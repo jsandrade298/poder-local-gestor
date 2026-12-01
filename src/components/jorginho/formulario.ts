@@ -11,7 +11,7 @@ import { useSyncExternalStore } from "react";
 export interface CampoFormulario {
   campo: string;
   rotulo: string;
-  tipo: "texto" | "texto_longo" | "opcao" | "data" | "municipe" | "cep";
+  tipo: "texto" | "texto_longo" | "opcao" | "data" | "municipe" | "cep" | "anexo";
   obrigatorio?: boolean;
   /** Nomes das opções (para campos de escolha) */
   opcoes?: string[];
@@ -32,6 +32,8 @@ export interface FormularioJotinha {
   global?: boolean;
   /** Formulário de uma página: passa o que já foi preenchido para o do Jotinha */
   transferir?: (voz: boolean) => void;
+  /** Recebe arquivos (fotos, PDFs) mandados pela ligação ou pela conversa */
+  anexar?: (files: File[]) => void;
 }
 
 let atual: FormularioJotinha | null = null;
@@ -63,6 +65,6 @@ export function avisarFalhaSalvar(mensagem: string) {
 }
 
 /** Pede para abrir um formulário com o Jotinha ajudando (de qualquer lugar do app). */
-export function abrirFormularioComJotinha(formulario: "nova_demanda", opcoes: { valores?: Record<string, string>; voz?: boolean; relato?: string } = {}) {
+export function abrirFormularioComJotinha(formulario: "nova_demanda", opcoes: { valores?: Record<string, string>; voz?: boolean; relato?: string; anexos?: File[] } = {}) {
   window.dispatchEvent(new CustomEvent("jotinha:abrir-formulario", { detail: { formulario, ...opcoes } }));
 }

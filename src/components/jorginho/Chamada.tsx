@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { ChevronDown, Keyboard, Maximize2, Mic, MicOff, PhoneOff, Send } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, Keyboard, Maximize2, Mic, MicOff, Paperclip, PhoneOff, Send } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { JorginhoAvatar, type Expressao } from "./JorginhoAvatar";
 import { expressaoDaFase, type Fase } from "./ui";
@@ -59,7 +59,7 @@ function BotaoChamada({ onClick, rotulo, ativo, perigo, grande, children, classN
   );
 }
 
-export function Chamada({ variante, fase, mudo, erro, fala, inicio, noAparelho, onTocar, onMudo, onDesligar, onDigitar, onMinimizar, className }: {
+export function Chamada({ variante, fase, mudo, erro, fala, inicio, noAparelho, onTocar, onMudo, onDesligar, onDigitar, onMinimizar, onAnexar, className }: {
   variante: "cheia" | "compacta"; fase: Fase; mudo: boolean; erro?: string | null;
   /** Quando a ligação começou (o cronômetro continua ao minimizar) */
   inicio: number;
@@ -72,9 +72,19 @@ export function Chamada({ variante, fase, mudo, erro, fala, inicio, noAparelho, 
   onTocar: () => void; onMudo: () => void; onDesligar: () => void;
   /** Resposta digitada (o teclado fica escondido até a pessoa pedir) */
   onDigitar?: (texto: string) => void;
+  /** Anexar fotos/PDFs (no formulário): abre o seletor de arquivos */
+  onAnexar?: (arquivos: FileList | null) => void;
   className?: string;
 }) {
   const tempo = useCronometro(inicio);
+  const seletor = useRef<HTMLInputElement>(null);
+  const anexar = onAnexar ? (
+    <>
+      <input ref={seletor} type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.heic,.mp4,.webm,.ogg,.mov,.m4v" className="hidden"
+        onChange={(e) => { onAnexar(e.target.files); e.target.value = ""; }} />
+      <BotaoChamada onClick={() => seletor.current?.click()} rotulo="Anexar foto ou documento"><Paperclip className="h-4 w-4" /></BotaoChamada>
+    </>
+  ) : null;
   const [teclado, setTeclado] = useState(false);
   const [texto, setTexto] = useState("");
   const vivo = fase === "falando" || fase === "ouvindo";
@@ -130,6 +140,7 @@ export function Chamada({ variante, fase, mudo, erro, fala, inicio, noAparelho, 
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
             {microfone()}
+            {anexar}
             {onDigitar && <BotaoChamada onClick={() => setTeclado((v) => !v)} rotulo="Digitar" ativo={teclado}><Keyboard className="h-4 w-4" /></BotaoChamada>}
             {onMinimizar && <BotaoChamada onClick={onMinimizar} rotulo="Minimizar (a ligação continua)"><ChevronDown className="h-4 w-4" /></BotaoChamada>}
             <BotaoChamada onClick={onDesligar} rotulo="Desligar" perigo><PhoneOff className="h-4 w-4" /></BotaoChamada>
