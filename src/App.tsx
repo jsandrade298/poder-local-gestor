@@ -44,6 +44,7 @@ function lazy<T extends ComponentType<any>>(importar: () => Promise<{ default: T
 const Inicio = lazy(() => import("./pages/Inicio"));
 const Analises = lazy(() => import("./pages/Analises"));
 const Municipio = lazy(() => import("./pages/Municipio"));
+const Parlamentar = lazy(() => import("./pages/Parlamentar"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Demandas = lazy(() => import("./pages/Demandas"));
 const Municipes = lazy(() => import("./pages/Municipes"));
@@ -134,6 +135,7 @@ const App = () => (
               <Route path="/inicio" element={<Inicio />} />
               <Route path="/analises" element={<Analises />} />
               <Route path="/municipio" element={<Municipio />} />
+              <Route path="/parlamentar/:casa/:id" element={<Parlamentar />} />
               <Route path="/visao-geral" element={<Dashboard />} />
               <Route path="/demandas" element={<Demandas />} />
               <Route path="/municipes" element={<Municipes />} />

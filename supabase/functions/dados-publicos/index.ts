@@ -323,8 +323,8 @@ async function buscarEmendasDoAutor(nome: string, ano: number): Promise<Emenda[]
 const chaveAutor = (nome: string, ano: number) => `emendas:${normalizar(nome).replace(/[^a-z0-9]+/g, "-")}:${ano}`;
 const validadeAno = (ano: number) => (ano >= new Date().getFullYear() ? 24 * HORA : 7 * 24 * HORA);
 
-async function emendasDoAutor(admin: SupabaseClient, nome: string, ano: number) {
-  return comCache(admin, chaveAutor(nome, ano), validadeAno(ano), () => buscarEmendasDoAutor(nome, ano));
+async function emendasDoAutor(admin: SupabaseClient, nome: string, ano: number, fundo = false) {
+  return comCache(admin, chaveAutor(nome, ano), validadeAno(ano), () => buscarEmendasDoAutor(nome, ano), fundo);
 }
 
 /** Busca, em lote, os autores/anos que faltam no cache (com trava para não rodar dois lotes juntos). */
@@ -541,6 +541,132 @@ async function testarTransferegov(admin: SupabaseClient) {
   await gravarCache(admin, "teste:transferegov", resultado);
 }
 
+// ── Parlamentares: senadores, proposições completas e favorecidos das emendas ──
+
+const SENADO = "https://legis.senado.leg.br/dadosabertos";
+/** Senadores em exercício de uma UF (mesmo formato dos deputados, com casa = "senado"). */
+async function senadoresDaUf(uf: string) {
+  const d = await obter(`${SENADO}/senador/lista/atual.json`);
+  const ps = (d as any)?.ListaParlamentarEmExercicio?.Parlamentares?.Parlamentar ?? [];
+  return (ps as any[]).map((p) => p.IdentificacaoParlamentar).filter((p) => p?.UfParlamentar === uf).map((p) => ({
+    id: Number(p.CodigoParlamentar), casa: "senado", nome: p.NomeParlamentar, nome_civil: p.NomeCompletoParlamentar, partido: p.SiglaPartidoParlamentar, uf: p.UfParlamentar,
+    foto: String(p.UrlFotoParlamentar || "").replace(/^http:/, "https:"), email: p.EmailParlamentar || null,
+    telefone: p.Telefones?.Telefone?.[0]?.NumeroTelefone ? `(61) ${String(p.Telefones.Telefone[0].NumeroTelefone).replace(/^(\d{4})(\d{4})$/, "$1-$2")}` : null,
+    link: String(p.UrlPaginaParlamentar || `https://www25.senado.leg.br/web/senadores/senador/-/perfil/${p.CodigoParlamentar}`).replace(/^http:/, "https:"),
+  }));
+}
+
+/** Todas as matérias de um senador (autor ou coautor), guardadas 24 h. */
+async function materiasDoSenador(id: number) {
+  const d = await obter(`${SENADO}/processo?codigoParlamentarAutor=${id}`, 40_000);
+  return ((Array.isArray(d) ? d : []) as any[]).map((x) => {
+    const [sigla, numAno] = String(x.identificacao || "").split(" ");
+    const [numero, ano] = String(numAno || "").split("/");
+    return {
+      id: x.codigoMateria || x.id, tipo: sigla || x.tipoDocumento, numero: Number(numero) || 0, ano: Number(ano) || Number(String(x.dataApresentacao).slice(0, 4)) || 0,
+      ementa: String(x.ementa || "").trim().slice(0, 400), situacao: x.situacaoAtual || null, tramitando: x.tramitando === "Sim", data: x.dataApresentacao,
+      autoria: String(x.autoria || "").slice(0, 160), link: `https://www25.senado.leg.br/web/atividade/materias/-/materia/${x.codigoMateria || x.id}`,
+    };
+  }).sort((a, b) => String(b.data).localeCompare(String(a.data)));
+}
+
+/** Proposições de um parlamentar, com filtros e páginas (Câmara direto; Senado pelo cache). */
+async function proposicoesDoParlamentar(admin: SupabaseClient, casa: string, id: number, f: { tipo?: string; ano?: number; texto?: string; pagina?: number }) {
+  const pagina = Math.max(1, Number(f.pagina) || 1), porPagina = 30;
+  if (casa === "senado") {
+    const r = await comCache(admin, `senado-mat:${id}`, 24 * HORA, () => materiasDoSenador(id));
+    const todas = (r.dados ?? []) as any[];
+    const t = normalizar(f.texto || "");
+    const filtradas = todas.filter((x) => (!f.tipo || x.tipo === f.tipo) && (!f.ano || x.ano === f.ano) && (!t || normalizar(`${x.ementa} ${x.tipo} ${x.numero}`).includes(t)));
+    const tipos = [...new Set(todas.map((x) => x.tipo))].map((tp) => ({ tipo: tp, n: todas.filter((x) => x.tipo === tp).length })).sort((a, b) => b.n - a.n);
+    const anos = [...new Set(todas.map((x) => x.ano).filter(Boolean))].sort((a, b) => b - a);
+    return { itens: filtradas.slice((pagina - 1) * porPagina, pagina * porPagina), total: filtradas.length, pagina, paginas: Math.max(1, Math.ceil(filtradas.length / porPagina)), tipos, anos, total_geral: todas.length };
+  }
+  const q = new URLSearchParams({ idDeputadoAutor: String(id), ordem: "DESC", ordenarPor: "id", itens: String(porPagina), pagina: String(pagina) });
+  if (f.tipo) q.set("siglaTipo", f.tipo);
+  if (f.ano) q.set("ano", String(f.ano));
+  if (f.texto) q.set("keywords", f.texto);
+  const r = await fetch(`${CAMARA}/proposicoes?${q}`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(25_000) });
+  if (!r.ok) throw new Erro(502, "A Câmara não respondeu agora.");
+  const d = await r.json();
+  const total = Number(r.headers.get("x-total-count")) || ((d.links ?? []).find((l: any) => l.rel === "last") ? Number(new URL((d.links as any[]).find((l) => l.rel === "last").href).searchParams.get("pagina")) * porPagina : (d.dados ?? []).length);
+  // Tipos e anos para os filtros (uma vez por deputado, guardado)
+  const resumo = await comCache(admin, `camara-tipos:${id}`, 7 * 24 * HORA, async () => {
+    const todos: any[] = [];
+    for (let pg = 1; pg <= 8; pg++) {
+      const x = await obter(`${CAMARA}/proposicoes?idDeputadoAutor=${id}&itens=100&pagina=${pg}&ordem=DESC&ordenarPor=id`).catch(() => null);
+      const l = (x as any)?.dados ?? [];
+      todos.push(...l.map((p: any) => ({ tipo: p.siglaTipo, ano: p.ano })));
+      if (l.length < 100) break;
+    }
+    const tipos = [...new Set(todos.map((x) => x.tipo))].map((tp) => ({ tipo: tp, n: todos.filter((x) => x.tipo === tp).length })).sort((a, b) => b.n - a.n);
+    return { tipos, anos: [...new Set(todos.map((x) => x.ano).filter(Boolean))].sort((a, b) => b - a), total: todos.length };
+  });
+  return {
+    itens: (d.dados ?? []).map((x: any) => ({ ...proposicao(x), data: null, situacao: null })), total, pagina, paginas: Math.max(1, Math.ceil(total / porPagina)),
+    tipos: (resumo.dados as any)?.tipos ?? [], anos: (resumo.dados as any)?.anos ?? [], total_geral: (resumo.dados as any)?.total ?? total,
+  };
+}
+
+/** Quem recebeu o dinheiro de uma emenda: documentos de empenho → favorecido (nome, UF). */
+async function favorecidosDaEmenda(codigo: string) {
+  const docs = await portal(`/emendas/documentos/${encodeURIComponent(codigo)}?pagina=1`);
+  const empenhos = ((Array.isArray(docs) ? docs : []) as any[]).filter((d) => /empenho/i.test(String(d.fase))).slice(0, 6);
+  const dets = await emLotes(empenhos, 2, (d) => portal(`/despesas/documentos/${encodeURIComponent(d.codigoDocumento)}`).catch(() => null));
+  const porNome = new Map<string, { nome: string; uf: string | null; codigo: string | null; valor: number }>();
+  dets.filter(Boolean).forEach((x: any) => {
+    const nome = String(x.nomeFavorecido || x.favorecido || "").trim();
+    if (!nome) return;
+    const atual = porNome.get(nome) ?? { nome, uf: x.ufFavorecido || null, codigo: x.codigoFavorecido || null, valor: 0 };
+    atual.valor += reais(x.valor);
+    porNome.set(nome, atual);
+  });
+  return [...porNome.values()].sort((a, b) => b.valor - a.valor);
+}
+
+/** Favorecidos de todas as emendas de um autor, em lotes (o Portal limita consultas). */
+async function favorecidosDoAutor(admin: SupabaseClient, codigos: string[]) {
+  const chaves = codigos.map((c) => `fav:${c}`);
+  const lidos = new Map<string, any>();
+  for (let i = 0; i < chaves.length; i += 100) {
+    const { data } = await admin.from("dados_publicos_cache").select("chave, dados").in("chave", chaves.slice(i, i + 100));
+    (data ?? []).forEach((r: any) => lidos.set(r.chave.slice(4), r.dados));
+  }
+  const faltam = codigos.filter((c) => !lidos.has(c));
+  if (faltam.length && typeof EdgeRuntime !== "undefined") {
+    EdgeRuntime.waitUntil((async () => {
+      const trava = `trava:fav:${faltam[0]}`;
+      const t = await lerCache(admin, trava);
+      if (t && Date.now() - new Date(t.atualizado_em).getTime() < 90_000) return;
+      await gravarCache(admin, trava, {});
+      try {
+        await emLotes(faltam.slice(0, 15), 2, async (c) => {
+          try { await gravarCache(admin, `fav:${c}`, await favorecidosDaEmenda(c)); } catch (e: any) { console.error("favorecidos", c, e?.message); }
+        });
+      } finally { await admin.from("dados_publicos_cache").delete().eq("chave", trava); }
+    })());
+  }
+  return { favorecidos: Object.fromEntries(lidos), progresso: { feitos: lidos.size, total: codigos.length } };
+}
+
+/** Todas as emendas de um parlamentar (4 anos), Pix e favorecidos já encontrados. */
+async function emendasCompletas(admin: SupabaseClient, nome: string, m: Municipio | null) {
+  const a = new Date().getFullYear();
+  const anos = [a, a - 1, a - 2, a - 3];
+  // Anos atuais na hora; os mais antigos em segundo plano (a tela pergunta de novo)
+  const porAno = await Promise.all(anos.map((ano, i) => emendasDoAutor(admin, nome, ano, i >= 2)));
+  const todas = porAno.flatMap((r) => (r.dados ?? []) as Emenda[]).sort((x, y) => y.ano - x.ano || y.empenhado - x.empenhado);
+  const fav = await favorecidosDoAutor(admin, todas.map((e) => e.codigo).filter(Boolean));
+  const pixC = await comCache(admin, `pix-parl:${normalizar(nome).replace(/[^a-z0-9]+/g, "-")}`, 24 * HORA, () => pixDoParlamentar(nome));
+  const pix = ((pixC.dados ?? []) as Pix[]).map((x) => ({ ...x, do_municipio: m ? ehDoMunicipio(x.beneficiario, m) : false }));
+  return {
+    anos, emendas: todas.map((e) => ({ ...resumoEmenda(e), do_municipio: m ? doMunicipio(e, m) : false, favorecidos: fav.favorecidos[e.codigo] ?? null })),
+    favorecidos_progresso: fav.progresso, pix, municipio: m ? `${m.nome}/${m.uf}` : null,
+    atualizando: porAno.some((r) => r.atualizando) || fav.progresso.feitos < fav.progresso.total,
+    fonte: "Portal da Transparência (CGU) e Transferegov",
+  };
+}
+
 // ── Quem pergunta ────────────────────────────────────────────────
 
 async function quem(req: Request) {
@@ -670,6 +796,44 @@ Deno.serve(async (req: Request) => {
         catch (e: any) { console.error("emendas deputado:", e?.message); emendas = { erro: "O Portal da Transparência não respondeu agora." }; }
       }
       return json({ ...(r.dados as object), emendas, atualizado_em: r.atualizado_em });
+    }
+
+    if (body.acao === "parlamentares") {
+      const ibge = Number(body.ibge || 0);
+      const m = ibge ? lista.find((x) => x.id === ibge) : (await municipioDoGabinete(c.admin, c.tenantId, lista)).municipio;
+      if (!m) return json({ municipio: null, senadores: [] });
+      const r = await comCache(c.admin, `senado:${m.uf}`, 24 * HORA, () => senadoresDaUf(m.uf));
+      return json({ municipio: m, senadores: r.dados ?? [], erro: (r as any).erro });
+    }
+
+    if (body.acao === "senador") {
+      const id = Number(body.id);
+      const ufs = await comCache(c.admin, "senado:todos", 24 * HORA, async () => {
+        const d = await obter(`${SENADO}/senador/lista/atual.json`);
+        return ((d as any)?.ListaParlamentarEmExercicio?.Parlamentares?.Parlamentar ?? []).map((p: any) => p.IdentificacaoParlamentar?.UfParlamentar).filter(Boolean);
+      });
+      for (const uf of [...new Set((ufs.dados ?? []) as string[])]) {
+        const r = await comCache(c.admin, `senado:${uf}`, 24 * HORA, () => senadoresDaUf(uf));
+        const s = ((r.dados ?? []) as any[]).find((x) => x.id === id);
+        if (s) return json(s);
+      }
+      throw new Erro(404, "Senador não encontrado (só os em exercício).");
+    }
+
+    if (body.acao === "proposicoes_parlamentar") {
+      const casa = body.casa === "senado" ? "senado" : "camara";
+      const id = Number(body.id);
+      if (!id) throw new Erro(400, "Parlamentar inválido.");
+      return json(await proposicoesDoParlamentar(c.admin, casa, id, { tipo: body.tipo ? String(body.tipo).slice(0, 10) : undefined, ano: Number(body.ano) || undefined, texto: body.texto ? String(body.texto).slice(0, 80) : undefined, pagina: Number(body.pagina) || 1 }));
+    }
+
+    if (body.acao === "emendas_parlamentar") {
+      if (!temChavePortal()) throw new Erro(503, "A chave do Portal da Transparência não está configurada.");
+      const nome = String(body.nome || "").trim().slice(0, 80);
+      if (nome.length < 3) throw new Erro(400, "Diga o nome do parlamentar.");
+      const ibge = Number(body.ibge || 0);
+      const m = ibge ? lista.find((x) => x.id === ibge) ?? null : (await municipioDoGabinete(c.admin, c.tenantId, lista)).municipio;
+      return json(await emendasCompletas(c.admin, nome, m));
     }
 
     if (body.acao === "emendas_deputado") {

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { Building2, ChevronRight, ExternalLink, FileText, Gavel, HardHat, Landmark, Loader2, MapPin, Phone, RefreshCw, Search, Star, Users } from "lucide-react";
-import { FichaDeputado, FichaObra, ListaProposicoes } from "@/components/municipio/Fichas";
+import { FichaObra, ListaProposicoes } from "@/components/municipio/Fichas";
 import { EmendasDoMunicipio } from "@/components/municipio/Emendas";
 import { Banknote } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -11,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/contexts/AuthContext";
 import {
-  dataCurta, formatarNumero, formatarReais, useBuscaMunicipios, useDefinirMunicipio, useMunicipioDoGabinete, usePainelMunicipio, type Municipio as TMunicipio, type Painel,
+  dataCurta, formatarNumero, formatarReais, useBuscaMunicipios, useSenadores, useDefinirMunicipio, useMunicipioDoGabinete, usePainelMunicipio, type Municipio as TMunicipio, type Painel,
 } from "@/hooks/useDadosPublicos";
 import { cn } from "@/lib/utils";
 
@@ -89,6 +90,57 @@ function BuscaMunicipio({ onEscolher }: { onEscolher: (m: TMunicipio) => void })
   );
 }
 
+/** Visão geral: os números que importam e o que pede atenção, com atalho para cada aba. */
+function VisaoGeral({ p, carregando, onAba, onParlamentar }: { p?: Painel; carregando: boolean; onAba: (a: string) => void; onParlamentar: (id: number) => void }) {
+  if (carregando || !p) return <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">{[1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-24" />)}</div>;
+  const em = p.emendas;
+  const totalEmendas = em ? em.quem_mandou.reduce((s, q) => s + q.total, 0) : null;
+  const hoje = new Date().toISOString().slice(0, 10), em7 = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
+  const encerrando = (p.licitacoes?.lista ?? []).filter((l) => l.encerra && l.encerra.slice(0, 10) >= hoje && l.encerra.slice(0, 10) <= em7);
+  const emExecucao = p.obras?.situacoes.find((x) => /execu/i.test(x.situacao))?.n ?? 0;
+  const paradas = (p.obras?.situacoes ?? []).filter((x) => /paralis/i.test(x.situacao)).reduce((s, x) => s + x.n, 0);
+  const carentes = (em?.cruzamento ?? []).filter((c) => c.demandas_abertas >= 3 && !c.n && !c.pix_n).slice(0, 4);
+  const Cartao = ({ icone: I, titulo, valor, detalhe, aba }: { icone: typeof Gavel; titulo: string; valor: ReactNode; detalhe?: ReactNode; aba: string }) => (
+    <button type="button" onClick={() => onAba(aba)} className="group rounded-xl border bg-card p-3 text-left shadow-sm transition hover:border-primary/40">
+      <div className="flex items-center justify-between text-[11px] text-muted-foreground"><span className="flex items-center gap-1.5"><I className="h-3.5 w-3.5" /> {titulo}</span><ChevronRight className="h-3.5 w-3.5 opacity-0 group-hover:opacity-100" /></div>
+      <div className="mt-1 text-xl font-bold tabular-nums">{valor}</div>
+      {detalhe && <div className="mt-0.5 text-[11px] text-muted-foreground">{detalhe}</div>}
+    </button>
+  );
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        <Cartao icone={Banknote} titulo="Emendas para a cidade" valor={totalEmendas == null ? "–" : formatarReais(totalEmendas, true)} detalhe={em ? `${em.quem_mandou.length} parlamentares · inclui Pix` : "Portal da Transparência"} aba="emendas" />
+        <Cartao icone={Gavel} titulo="Licitações abertas" valor={formatarNumero(p.licitacoes?.total)} detalhe={encerrando.length ? `${encerrando.length} encerram em 7 dias` : "PNCP"} aba="licitacoes" />
+        <Cartao icone={HardHat} titulo="Obras em execução" valor={formatarNumero(emExecucao)} detalhe={paradas ? `${paradas} paralisada(s) na amostra` : `${formatarNumero(p.obras?.total)} registros no Obrasgov`} aba="obras" />
+        <Cartao icone={Users} titulo="Parlamentares do estado" valor={formatarNumero(p.deputados?.total)} detalhe={`deputados${p.deputados?.nascidos_aqui ? ` · ${p.deputados.nascidos_aqui} nascidos aqui` : ""} + senadores`} aba="parlamentares" />
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card className="border shadow-sm"><CardContent className="space-y-2 p-4">
+          <h3 className="flex items-center gap-1.5 text-sm font-semibold"><Banknote className="h-4 w-4 text-muted-foreground" /> Quem mais destinou recursos</h3>
+          {!em ? <p className="text-sm text-muted-foreground">Carregando emendas…</p> : em.quem_mandou.length === 0 ? <p className="text-sm text-muted-foreground">Nenhuma emenda identificada para a cidade.</p> : (
+            <ul className="divide-y">{em.quem_mandou.slice(0, 5).map((q, i) => (
+              <li key={q.nome}><button type="button" disabled={!q.id} onClick={() => q.id && onParlamentar(q.id)} className="flex w-full items-center gap-2 py-1.5 text-left text-sm hover:underline disabled:no-underline">
+                <span className="w-5 text-xs text-muted-foreground">{i + 1}º</span><span className="min-w-0 flex-1 truncate">{q.nome}{q.partido ? <span className="text-muted-foreground"> · {q.partido}</span> : null}</span><span className="shrink-0 tabular-nums">{formatarReais(q.total, true)}</span>
+              </button></li>
+            ))}</ul>
+          )}
+          <button type="button" onClick={() => onAba("emendas")} className="text-xs text-primary hover:underline">Ver todas as emendas →</button>
+        </CardContent></Card>
+        <Card className="border shadow-sm"><CardContent className="space-y-2 p-4">
+          <h3 className="flex items-center gap-1.5 text-sm font-semibold"><MapPin className="h-4 w-4 text-muted-foreground" /> Pede atenção</h3>
+          <ul className="space-y-1.5 text-sm">
+            {carentes.map((c) => <li key={c.area} className="rounded-md bg-amber-50 px-2.5 py-1.5 dark:bg-amber-950/30"><strong>{c.area}</strong>: {c.demandas_abertas} demandas abertas e nenhuma emenda — busque recursos com os parlamentares.</li>)}
+            {encerrando.slice(0, 2).map((l, i) => <li key={i} className="rounded-md bg-muted/50 px-2.5 py-1.5"><span className="text-amber-700 dark:text-amber-400">Encerra {dataCurta(l.encerra)}:</span> {l.objeto.slice(0, 110)}{l.objeto.length > 110 ? "…" : ""}</li>)}
+            {paradas > 0 && <li className="rounded-md bg-muted/50 px-2.5 py-1.5">{paradas} obra(s) paralisada(s) — veja na aba Obras.</li>}
+            {!carentes.length && !encerrando.length && !paradas && <li className="text-muted-foreground">Nada urgente nos dados públicos agora.</li>}
+          </ul>
+        </CardContent></Card>
+      </div>
+    </div>
+  );
+}
+
 export default function MunicipioPage() {
   const { roleNoTenant } = useAuth();
   const [params, setParams] = useSearchParams();
@@ -106,6 +158,11 @@ export default function MunicipioPage() {
   const [verTodasLic, setVerTodasLic] = useState(false);
   const [verTodasObras, setVerTodasObras] = useState(false);
   const [obraAberta, setObraAberta] = useState<string | null>(null);
+  const irPara = useNavigate();
+  const aba = params.get("aba") || "geral";
+  const mudarAba = (a: string) => { const n = new URLSearchParams(params); n.set("aba", a); setParams(n, { replace: true }); };
+  const senadores = useSenadores(ibgeUrl, !!alvo);
+  const abrirParlamentar = (casa: "camara" | "senado", id: number) => irPara(`/parlamentar/${casa}/${id}${ibgeUrl ? `?ibge=${ibgeUrl}` : ""}`);
   const [deputadoAberto, setDeputadoAberto] = useState<number | null>(null);
   const [filtroObra, setFiltroObra] = useState("");
   const [situacoesObra, setSituacoesObra] = useState<Set<string>>(new Set());
@@ -115,7 +172,7 @@ export default function MunicipioPage() {
   const [soComEmenda, setSoComEmenda] = useState(false);
   const [ordemDep, setOrdemDep] = useState<"nome" | "emendas">("nome");
 
-  const escolher = (x: TMunicipio) => setParams(x.id === meu?.id ? {} : { ibge: String(x.id) });
+  const escolher = (x: TMunicipio) => setParams(x.id === meu?.id ? { aba } : { ibge: String(x.id), aba });
   const fixar = async (x: TMunicipio) => {
     try { await definir.mutateAsync(x.id); toast.success(`${x.nome}/${x.uf} é agora o município do gabinete`); setParams({}); }
     catch (e: any) { toast.error(e?.message || "Não foi possível salvar"); }
@@ -176,7 +233,7 @@ export default function MunicipioPage() {
             {m ? `${m.nome}/${m.uf}` : <Skeleton className="h-7 w-48" />}
             {ehDoGabinete && <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">município do gabinete</span>}
           </h1>
-          <p className="text-sm text-muted-foreground">Dados públicos: IBGE, licitações com proposta aberta (PNCP), obras (Obrasgov) e deputados federais (Câmara).</p>
+          <p className="text-sm text-muted-foreground">Dados públicos da cidade: emendas, parlamentares, licitações, obras e o que se fala dela no Congresso.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {m && !ehDoGabinete && meu && <Button size="sm" variant="ghost" asChild><Link to="/municipio">Voltar para {meu.nome}</Link></Button>}
@@ -194,6 +251,15 @@ export default function MunicipioPage() {
         </div>
       )}
 
+      <Tabs value={aba} onValueChange={mudarAba}>
+        <TabsList className="h-auto w-full justify-start gap-0.5 overflow-x-auto p-1">
+          {([["geral", "Visão geral"], ["emendas", "Emendas"], ["parlamentares", "Parlamentares"], ["licitacoes", "Licitações"], ["obras", "Obras"], ["camara", "Na Câmara"]] as const).map(([v, r]) => (
+            <TabsTrigger key={v} value={v} className="shrink-0 text-xs sm:text-sm">{r}</TabsTrigger>
+          ))}
+        </TabsList>
+
+      <TabsContent value="geral" className="space-y-4">
+      <VisaoGeral p={p} carregando={painel.isLoading} onAba={mudarAba} onParlamentar={(id) => abrirParlamentar("camara", id)} />
       {/* IBGE */}
       <Secao titulo="O município em números" icone={MapPin} fonte="IBGE" link={ib?.link} atualizado={ib?.atualizado_em} erro={ib?.erro}>
         {painel.isLoading ? <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-5">{[1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="h-16" />)}</div> : !ib ? <p className="text-sm text-muted-foreground">Sem dados do IBGE agora.</p> : (
@@ -207,7 +273,9 @@ export default function MunicipioPage() {
         )}
       </Secao>
 
-      <div className="grid gap-4 xl:grid-cols-2">
+      </TabsContent>
+
+      <TabsContent value="licitacoes">
         {/* PNCP */}
         <Secao titulo={`Licitações com proposta aberta${p?.licitacoes ? ` · ${formatarNumero(p.licitacoes.total)}` : ""}`} icone={Gavel} fonte="PNCP" link={p?.licitacoes?.link}
           atualizado={p?.licitacoes?.atualizado_em} carregando={atualizando("licitacoes")} erro={p?.licitacoes?.erro}
@@ -238,6 +306,9 @@ export default function MunicipioPage() {
           {p?.licitacoes && p.licitacoes.total > (p.licitacoes.lista?.length ?? 0) && <p className="mt-1 text-[11px] text-muted-foreground">Mostrando as {p.licitacoes.lista.length} que encerram primeiro. A lista completa está no <a href={p.licitacoes.link} target="_blank" rel="noopener noreferrer" className="underline">PNCP</a>.</p>}
         </Secao>
 
+      </TabsContent>
+
+      <TabsContent value="obras">
         {/* Obrasgov */}
         <Secao titulo={`Obras com recursos públicos${p?.obras ? ` · ${formatarNumero(p.obras.total)} registros` : ""}`} icone={HardHat} fonte="Obrasgov.br" link={p?.obras?.link}
           atualizado={p?.obras?.atualizado_em} carregando={atualizando("obras")} erro={p?.obras?.erro}
@@ -284,7 +355,23 @@ export default function MunicipioPage() {
             </>
           )}
         </Secao>
-      </div>
+      </TabsContent>
+
+      <TabsContent value="parlamentares" className="space-y-4">
+      {/* Senado: senadores do estado */}
+      <Secao titulo={`Senadores${senadores.data?.length ? ` de ${senadores.data[0].uf} · ${senadores.data.length}` : ""}`} icone={Landmark} fonte="Senado Federal" link="https://www25.senado.leg.br/web/senadores">
+        {senadores.isLoading ? <Skeleton className="h-16" /> : !senadores.data?.length ? <p className="text-sm text-muted-foreground">Sem dados do Senado agora.</p> : (
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {senadores.data.map((sn) => (
+              <button key={sn.id} type="button" onClick={() => abrirParlamentar("senado", sn.id)} className="flex items-center gap-2.5 rounded-lg border p-2 text-left hover:border-primary/40 hover:bg-muted/40">
+                <img src={sn.foto} alt="" loading="lazy" className="h-11 w-11 shrink-0 rounded-full bg-muted object-cover" />
+                <span className="min-w-0 flex-1 leading-tight"><span className="block truncate text-sm font-medium">{sn.nome}</span><span className="block truncate text-[11px] text-muted-foreground">{sn.partido} · senador(a)</span>{sn.telefone && <span className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground"><Phone className="h-3 w-3" /> {sn.telefone}</span>}</span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+              </button>
+            ))}
+          </div>
+        )}
+      </Secao>
 
       {/* Câmara: deputados do estado */}
       <Secao titulo={`Deputados federais${p?.deputados ? ` de ${p.deputados.uf} · ${p.deputados.total}` : ""}`} icone={Users} fonte="Câmara dos Deputados" link="https://www.camara.leg.br/deputados/quem-sao"
@@ -322,7 +409,7 @@ export default function MunicipioPage() {
             {deputados.length === 0 ? <p className="text-sm text-muted-foreground">Nenhum deputado com esse filtro.</p> : (
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {deputados.map((d) => (
-                  <button key={d.id} type="button" onClick={() => setDeputadoAberto(d.id)} className="flex items-center gap-2.5 rounded-lg border p-2 text-left hover:border-primary/40 hover:bg-muted/40">
+                  <button key={d.id} type="button" onClick={() => abrirParlamentar("camara", d.id)} className="flex items-center gap-2.5 rounded-lg border p-2 text-left hover:border-primary/40 hover:bg-muted/40">
                     <img src={d.foto} alt="" loading="lazy" className="h-11 w-11 shrink-0 rounded-full bg-muted object-cover" />
                     <span className="min-w-0 flex-1 leading-tight">
                       <span className="block truncate text-sm font-medium">{d.nome}</span>
@@ -340,13 +427,19 @@ export default function MunicipioPage() {
         )}
       </Secao>
 
+      </TabsContent>
+
+      <TabsContent value="emendas">
       {/* Emendas parlamentares (Portal da Transparência) */}
       <Secao titulo={`Emendas parlamentares para ${m?.nome ?? "o município"}`} icone={Banknote} fonte="Portal da Transparência (CGU)" link={p?.emendas?.link}
         atualizado={p?.emendas?.atualizado_em} carregando={atualizando("emendas")} erro={p?.emendas?.erro}>
         <EmendasDoMunicipio dados={p?.emendas} municipio={m?.nome ?? "a cidade"} carregando={painel.isLoading || atualizando("emendas")}
-          onAbrirDeputado={setDeputadoAberto} deputados={p?.deputados?.lista ?? []} />
+          onAbrirDeputado={(id) => abrirParlamentar("camara", id)} deputados={p?.deputados?.lista ?? []} />
       </Secao>
 
+      </TabsContent>
+
+      <TabsContent value="camara">
       {/* Câmara: proposições que citam a cidade */}
       <Secao titulo={`Na Câmara sobre ${m?.nome ?? "o município"}`} icone={FileText} fonte="Câmara dos Deputados" link={p?.camara_municipio?.link}
         atualizado={p?.camara_municipio?.atualizado_em} carregando={atualizando("camara_municipio")} erro={p?.camara_municipio?.erro}>
@@ -356,8 +449,10 @@ export default function MunicipioPage() {
         {p?.camara_municipio && <p className="mt-1 text-[11px] text-muted-foreground">Projetos, requerimentos e indicações que mencionam o nome da cidade (pode trazer homônimos de outros estados).</p>}
       </Secao>
 
+      </TabsContent>
+      </Tabs>
+
       <FichaObra id={obraAberta} onFechar={() => setObraAberta(null)} />
-      <FichaDeputado id={deputadoAberto} municipio={m?.nome} ibge={m?.id} onFechar={() => setDeputadoAberto(null)} />
 
       {painel.isError && (
         <div className="flex items-center justify-between rounded-lg border border-amber-300/60 bg-amber-50 px-3 py-2 text-sm dark:bg-amber-950/30">

@@ -92,6 +92,38 @@ export function useFichaDeputado(id: number | null, municipio?: string) {
   return useQuery({ queryKey: ["ficha-deputado", id, municipio], queryFn: () => chamar<FichaDeputado>("deputado", { id, municipio }), enabled: !!id, staleTime: 30 * 60_000 });
 }
 
+export interface Senador { id: number; casa: "senado"; nome: string; nome_civil: string; partido: string; uf: string; foto: string; email: string | null; telefone: string | null; link: string }
+export interface ItemProposicao { id: number; tipo: string; numero: number; ano: number; ementa: string; link: string; situacao?: string | null; tramitando?: boolean; data?: string | null; autoria?: string }
+export interface PaginaProposicoes { itens: ItemProposicao[]; total: number; pagina: number; paginas: number; tipos: { tipo: string; n: number }[]; anos: number[]; total_geral: number }
+export interface Favorecido { nome: string; uf: string | null; codigo: string | null; valor: number }
+export interface EmendasCompletas {
+  anos: number[]; emendas: (Emenda & { favorecidos: Favorecido[] | null })[]; favorecidos_progresso: { feitos: number; total: number };
+  pix: Pix[]; municipio: string | null; atualizando: boolean; fonte: string;
+}
+
+export function useSenadores(ibge?: number | null, habilitado = true) {
+  return useQuery({ queryKey: ["senadores", ibge ?? "gabinete"], queryFn: () => chamar<{ senadores: Senador[] }>("parlamentares", ibge ? { ibge } : {}).then((r) => r.senadores ?? []), enabled: habilitado, staleTime: 60 * 60_000 });
+}
+export function useSenador(id: number | null) {
+  return useQuery({ queryKey: ["senador", id], queryFn: () => chamar<Senador>("senador", { id }), enabled: !!id, staleTime: 60 * 60_000 });
+}
+export function useProposicoesParlamentar(casa: "camara" | "senado", id: number | null, f: { tipo?: string | null; ano?: number | null; texto?: string; pagina: number }) {
+  return useQuery({
+    queryKey: ["proposicoes-parl", casa, id, f.tipo ?? "", f.ano ?? "", f.texto ?? "", f.pagina],
+    queryFn: () => chamar<PaginaProposicoes>("proposicoes_parlamentar", { casa, id, tipo: f.tipo || undefined, ano: f.ano || undefined, texto: f.texto || undefined, pagina: f.pagina }),
+    enabled: !!id, staleTime: 30 * 60_000, placeholderData: (ant) => ant,
+  });
+}
+/** Todas as emendas (4 anos), Pix e favorecidos; pergunta de novo enquanto os favorecidos chegam. */
+export function useEmendasParlamentar(nome: string | null | undefined, ibge?: number | null) {
+  return useQuery({
+    queryKey: ["emendas-parl", nome, ibge ?? "gabinete"],
+    queryFn: () => chamar<EmendasCompletas>("emendas_parlamentar", { nome, ...(ibge ? { ibge } : {}) }),
+    enabled: !!nome, staleTime: 10 * 60_000, retry: 1,
+    refetchInterval: (q) => ((q.state.data as EmendasCompletas | undefined)?.atualizando ? 25_000 : false),
+  });
+}
+
 /** Emendas de um deputado (Portal da Transparência), com o município em destaque. */
 export function useEmendasDeputado(nome: string | null | undefined, ibge?: number | null) {
   return useQuery({
