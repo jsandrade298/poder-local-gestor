@@ -181,9 +181,10 @@ const FERRAMENTAS = [
   { type: "function", function: { name: "minhas_tarefas", description: "Cartões dos quadros com quem pergunta (responsável ou colaborando), em aberto, com id, etapa, quadro e prazo.", parameters: { type: "object", properties: {} } } },
   { type: "function", function: { name: "tarefas_do_quadro", description: "Cartões de um quadro (projeto ou 'meu quadro') por etapa, com responsável e prazo; pode filtrar só os atrasados ou de uma pessoa.", parameters: { type: "object", properties: { quadro: { type: "string" }, atrasadas: { type: "boolean" }, responsavel: { type: "string" } }, required: ["quadro"] } } },
   { type: "function", function: { name: "agenda", description: "Compromissos da agenda (mandato e pessoal) a partir de uma data, com hora e se a pessoa pode editar.", parameters: { type: "object", properties: { a_partir_de: { type: "string", description: "AAAA-MM-DD; padrão hoje" }, dias: { type: "integer", minimum: 1, maximum: 14 }, busca: { type: "string", description: "Texto para procurar no título/local" } } } } },
+  { type: "function", function: { name: "dados_municipio", description: "Dados públicos de um MUNICÍPIO (cidade): população e PIB (IBGE), licitações com proposta aberta (PNCP), obras com recursos públicos (Obrasgov) e deputados federais do estado (Câmara). Sem nome, usa o município do gabinete. Use para contexto de demandas, análises e para responder sobre a cidade.", parameters: { type: "object", properties: { municipio: { type: "string", description: "Nome do município, ex.: 'Campinas' ou 'Campinas - SP'; vazio = o do gabinete" }, foco: { type: "string", enum: ["resumo", "licitacoes", "obras", "deputados"] }, busca: { type: "string", description: "Palavra para filtrar licitações/obras (ex.: 'asfalto', 'escola')" } } } } },
   { type: "function", function: { name: "buscar_municipe", description: "Procura munícipes pelo nome e diz quantas demandas cada um tem (sem dados de contato).", parameters: { type: "object", properties: { nome: { type: "string" } }, required: ["nome"] } } },
   { type: "function", function: { name: "ver_municipe", description: "Prontuário de um munícipe pelo nome: bairro, demandas dele e últimos registros do prontuário (sem dados de contato). Se houver homônimos, devolve a lista para a pessoa escolher.", parameters: { type: "object", properties: { nome: { type: "string" } }, required: ["nome"] } } },
-  { type: "function", function: { name: "abrir_tela", description: "Abre na tela uma demanda, o prontuário de um munícipe, um quadro ou uma tela do sistema (não muda nada; abre na hora).", parameters: { type: "object", properties: { demanda: { type: "string", description: "Protocolo" }, municipe: { type: "string", description: "Nome do munícipe" }, quadro: { type: "string", description: "Nome do quadro ('meu quadro' = o pessoal)" }, caminho: { type: "string", enum: ["/inicio", "/demandas", "/municipes", "/quadros", "/agenda", "/mapa", "/analises"] } } } } },
+  { type: "function", function: { name: "abrir_tela", description: "Abre na tela uma demanda, o prontuário de um munícipe, um quadro ou uma tela do sistema (não muda nada; abre na hora).", parameters: { type: "object", properties: { demanda: { type: "string", description: "Protocolo" }, municipe: { type: "string", description: "Nome do munícipe" }, quadro: { type: "string", description: "Nome do quadro ('meu quadro' = o pessoal)" }, caminho: { type: "string", enum: ["/inicio", "/demandas", "/municipes", "/quadros", "/agenda", "/mapa", "/analises", "/municipio"] } } } } },
   { type: "function", function: { name: "abrir_formulario_demanda", description: "Abre o formulário de NOVA DEMANDA na tela; você e a pessoa preenchem juntos, conversando (ela pode responder por voz). Use sempre que a pessoa quiser cadastrar/registrar/abrir uma demanda. Passe só o que ela já contou. 'titulo' é uma manchete curta (3 a 8 palavras), NUNCA o relato.", parameters: { type: "object", properties: { titulo: { type: "string", description: "Manchete curta, ex.: 'Poste apagado na Rua das Flores'" }, descricao: { type: "string", description: "O relato, se ela já contou" }, municipe: { type: "string", description: "Nome de quem pediu, se disse" }, bairro: { type: "string" }, logradouro: { type: "string" }, area: { type: "string" }, responsavel: { type: "string", description: "Quem da equipe cuida, se disse ('eu' = quem fala)" }, prioridade: PRIORIDADE } } } },
   { type: "function", function: { name: "preparar_whatsapp", description: "Prepara um RASCUNHO de mensagem de WhatsApp para o munícipe de uma demanda (a pessoa revisa, copia ou abre no WhatsApp; nada é enviado sozinho). Leia a demanda com ver_demanda antes, para escrever com o que aconteceu de fato.", parameters: { type: "object", properties: { protocolo: { type: "string" }, mensagem: { type: "string", description: "O texto, cordial e simples, começando pelo primeiro nome do munícipe; sem prometer o que não depende do gabinete; até ~700 caracteres" } }, required: ["protocolo", "mensagem"] } } },
   // ── Propostas (a pessoa confirma antes) ──
@@ -448,6 +449,41 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
         avisos: corpo.avisos ?? [],
         link: `/agenda?dia=${de}`,
       };
+    }
+    case "dados_municipio": {
+      const chamar = async (acao: string, corpo: Record<string, unknown> = {}) => {
+        const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/dados-publicos`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${c.token}`, apikey: Deno.env.get("SUPABASE_ANON_KEY")!, "Content-Type": "application/json" },
+          body: JSON.stringify({ acao, ...corpo }),
+        });
+        return await r.json().catch(() => ({}));
+      };
+      let ibge: number | undefined;
+      if (a.municipio) {
+        const r = await chamar("municipios", { busca: a.municipio });
+        const lista = r.municipios ?? [];
+        if (!lista.length) return { erro: `Não achei o município "${a.municipio}".` };
+        const exato = lista.filter((m: any) => normalizar(m.nome) === normalizar(String(a.municipio).split(/\s*[-/,]\s*/)[0]));
+        if (exato.length > 1) return { varios: exato.map((m: any) => `${m.nome}/${m.uf}`), obs: "Pergunte de qual estado." };
+        ibge = (exato[0] ?? lista[0]).id;
+      }
+      const p = await chamar("painel", ibge ? { ibge } : {});
+      if (!p.municipio) return { erro: "O gabinete ainda não definiu o município. Peça para escolher na tela Município.", link: "/municipio" };
+      const filtro = (t: string) => !a.busca || normalizar(t).includes(normalizar(a.busca));
+      const foco = a.foco || "resumo";
+      const out: Record<string, unknown> = { municipio: `${p.municipio.nome}/${p.municipio.uf}`, link: `/municipio?ibge=${p.municipio.id}` };
+      if (p.ibge && (foco === "resumo")) out.ibge = { populacao_estimada: p.ibge.populacao_estimada, censo_2022: p.ibge.populacao_censo?.valor, area_km2: p.ibge.area_km2?.valor, pib: p.ibge.pib, pib_per_capita: p.ibge.pib_per_capita };
+      if (p.licitacoes && (foco === "resumo" || foco === "licitacoes")) {
+        const l = (p.licitacoes.lista ?? []).filter((x: any) => filtro(`${x.objeto} ${x.orgao}`));
+        out.licitacoes_abertas = { total: p.licitacoes.total, mostrando: l.slice(0, foco === "licitacoes" ? 10 : 4).map((x: any) => ({ objeto: String(x.objeto).slice(0, 160), orgao: x.orgao, esfera: x.esfera, encerra: String(x.encerra || "").slice(0, 10), valor_estimado: x.valor_estimado, link: x.link })) };
+      } else if (p.atualizando?.includes("licitacoes")) out.licitacoes_abertas = "ainda carregando (o PNCP é lento); peça para perguntar de novo em um minuto";
+      if (p.obras && (foco === "resumo" || foco === "obras")) {
+        const o = (p.obras.lista ?? []).filter((x: any) => filtro(`${x.nome} ${x.descricao}`));
+        out.obras = { registros_no_obrasgov: p.obras.total, situacoes_na_amostra: p.obras.situacoes, mostrando: o.slice(0, foco === "obras" ? 10 : 4).map((x: any) => ({ nome: x.nome, situacao: x.situacao, responsavel: x.responsavel, valor_previsto: x.valor_previsto, fim_previsto: x.fim_previsto })) };
+      }
+      if (p.deputados && (foco === "resumo" || foco === "deputados")) out.deputados_federais = { uf: p.deputados.uf, total: p.deputados.total, por_partido: p.deputados.por_partido, ...(foco === "deputados" ? { nomes: p.deputados.lista.map((x: any) => `${x.nome} (${x.partido})`) } : {}) };
+      return out;
     }
     case "buscar_municipe": {
       const nome = String(a.nome || "").trim();
@@ -740,6 +776,7 @@ Telas do Jorgeus (menu lateral; no celular, barra inferior + menu):
 - Quadros (/quadros): Meu quadro (pessoal), projetos com membros; cartões com responsável, colaboradores, prazo, prioridade, checklist, comentários e demandas vinculadas; arrastar o cartão muda a etapa (a última conta como concluída); botão "Demanda" traz demandas com filtros.
 - Agenda (/agenda): Google Agenda do mandato e pessoal; dia/semana/mês/lista/livres; clique num horário vazio para criar rápido; "Pedir horário" (até 3 opções) para quem não é editor; busca.
 - Mapa (/mapa): demandas e munícipes no mapa.
+- Município (/municipio): dados públicos da cidade do gabinete (ou de outra, pela busca) — IBGE, licitações abertas (PNCP), obras (Obrasgov), deputados federais do estado.
 - Análises (/analises): período (semana, quinzena, mês, personalizado), filtros de área e responsável, funil das recebidas, por área, atendimento (primeira resposta, munícipes), equipe; "Relatório" gera PDF de gestão e resumo para WhatsApp; "Exportar planilha".
 - Gabinete: Usuários, Tags, Categorias, Áreas, Configurações.
 `;
@@ -922,7 +959,7 @@ const PERGUNTAS: Record<string, string[]> = {
   bairro: ["Em qual bairro?", "E o bairro?"],
   area: ["Isso fica com qual área do gabinete?"],
   data_prazo: ["Tem algum prazo para resolver?", "Tem prazo pra isso?"],
-  anexos: ["Tem alguma foto ou documento para anexar? Se tiver, toque no clipe aqui em cima. Se não, é só dizer que não tem.", "Quer anexar uma foto ou um documento? Toque no clipe ali em cima, ou diga que não precisa."],
+  anexos: ["Tem algum arquivo para anexar, como foto, PDF ou vídeo? Se tiver, toque no clipe aqui em cima. Se não, é só dizer que não tem.", "Quer anexar algum arquivo, foto, PDF ou vídeo? Toque no clipe ali em cima, ou diga que não precisa."],
   responsavel: ["Quem da equipe vai cuidar disso? Se for você, é só dizer eu.", "Quem vai ficar responsável pela demanda? Pode ser você ou alguém da equipe."],
 };
 const umaDe = (xs: string[]) => xs[Math.floor(Math.random() * xs.length)];
@@ -1051,6 +1088,62 @@ Responda APENAS com um objeto JSON:
   return { fala: [confirmacao, pergunta].filter(Boolean).join(" "), confirmacao, pergunta, preencher, pulados, enviar, encerrar };
 }
 
+// ── Transcrição da voz (Groq Whisper) ────────────────────────────────
+// O navegador decide quando a pessoa terminou de falar; o áudio vem para cá e
+// o Whisper transcreve com uma "cola" de vocabulário do gabinete (equipe,
+// áreas, bairros, município), que acerta muito mais os nomes próprios.
+
+const vocabularios = new Map<string, { texto: string; ate: number }>();
+async function vocabulario(c: Contexto) {
+  const v = vocabularios.get(c.tenantId);
+  if (v && v.ate > Date.now()) return v.texto;
+  const { data } = await c.sb.from("demandas").select("bairro").not("bairro", "is", null).order("created_at", { ascending: false }).limit(400);
+  const cont = new Map<string, number>();
+  (data ?? []).forEach((d: any) => { const b = String(d.bairro || "").trim(); if (b) cont.set(b, (cont.get(b) || 0) + 1); });
+  const bairros = [...cont.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([b]) => b);
+  const texto = [
+    `Gabinete ${c.gabinete}.`,
+    `Equipe: ${c.pessoas.map((p) => p.nome).slice(0, 25).join(", ")}.`,
+    c.areas.length ? `Áreas: ${c.areas.map((a) => a.nome).join(", ")}.` : "",
+    bairros.length ? `Bairros: ${bairros.join(", ")}.` : "",
+    "Demanda, munícipe, protocolo, ofício, requerimento, indicação.",
+  ].filter(Boolean).join(" ").slice(0, 850);
+  vocabularios.set(c.tenantId, { texto, ate: Date.now() + 10 * 60_000 });
+  return texto;
+}
+
+async function transcrever(c: Contexto, audio: string, tipo: string) {
+  const chave = Deno.env.get("GROQ_API_KEY");
+  if (!chave) throw new Erro(503, "Transcrição pelo servidor não configurada.", "sem_chave");
+  const bytes = Uint8Array.from(atob(String(audio || "")), (ch) => ch.charCodeAt(0));
+  if (bytes.length < 1500) return { texto: "" };
+  if (bytes.length > 8_000_000) throw new Erro(413, "Áudio grande demais.");
+  const ext = /mp4|m4a|aac/.test(tipo) ? "m4a" : /ogg/.test(tipo) ? "ogg" : /wav/.test(tipo) ? "wav" : "webm";
+  const dica = await vocabulario(c).catch(() => "");
+  let ultimo = "";
+  for (const modelo of (Deno.env.get("JORGINHO_MODELOS_TRANSCRICAO") || "whisper-large-v3-turbo,whisper-large-v3").split(",").map((x) => x.trim()).filter(Boolean)) {
+    const fd = new FormData();
+    fd.append("file", new Blob([bytes], { type: tipo || "audio/webm" }), `fala.${ext}`);
+    fd.append("model", modelo);
+    fd.append("language", "pt");
+    fd.append("temperature", "0");
+    fd.append("response_format", "json");
+    if (dica) fd.append("prompt", dica);
+    const r = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
+      method: "POST", headers: { Authorization: `Bearer ${chave}` }, body: fd, signal: AbortSignal.timeout(12_000),
+    }).catch((e) => { ultimo = `rede: ${e?.message}`; return null; });
+    if (r?.ok) {
+      const d = await r.json().catch(() => ({}));
+      const texto = String(d.text || "").trim();
+      // Whisper às vezes "inventa" a cola quando não ouve nada: descarta
+      if (dica && texto.length > 30 && dica.includes(texto)) return { texto: "", modelo };
+      return { texto, modelo };
+    }
+    if (r) { ultimo = `${r.status} ${modelo}: ${(await r.text().catch(() => "")).slice(0, 200)}`; console.error("jorginho transcrever:", ultimo); if (r.status === 401 || r.status === 403) break; }
+  }
+  throw new Erro(502, "Não consegui transcrever agora.", "transcricao");
+}
+
 // ── Servidor ─────────────────────────────────────────────────────
 
 Deno.serve(async (req: Request) => {
@@ -1061,7 +1154,11 @@ Deno.serve(async (req: Request) => {
 
     if (body.acao === "status") {
       const { data } = await c.sb.from("jorginho_uso").select("perguntas").eq("usuario_id", c.uid).eq("dia", c.hoje).maybeSingle();
-      return json({ ia: temChaveIA(), usadasHoje: (data as any)?.perguntas ?? 0, limiteDia: LIMITE_DIA, modelo: MODELOS[0] });
+      return json({ ia: temChaveIA(), transcricao: !!Deno.env.get("GROQ_API_KEY"), usadasHoje: (data as any)?.perguntas ?? 0, limiteDia: LIMITE_DIA, modelo: MODELOS[0] });
+    }
+
+    if (body.acao === "transcrever") {
+      return json(await transcrever(c, body.audio, String(body.tipo || "")));
     }
 
     if (body.acao === "piada") {

@@ -1,9 +1,12 @@
 import { useSyncExternalStore } from "react";
-import { pedirPreenchimento } from "@/hooks/useJorginho";
+import { pedirPreenchimento, pedirTranscricao } from "@/hooks/useJorginho";
 import { acoesPendentes, confirmarAcao, enviarNaConversa, pedidoDeTarefa } from "./conversa";
 import { falaDaAcao } from "./acoes";
 import { formularioAtual, ouvirFormulario } from "./formulario";
-import { falar, mensagemErroVoz, ouvir, ondeOuve, pararFala, podeOuvir, prepararReconhecimento, type Escuta } from "./voz";
+import { definirTranscritor, falar, liberarMicrofone, mensagemErroVoz, ouvir, ondeOuve, pararFala, podeOuvir, prepararReconhecimento, transcreveNoServidor, type Escuta } from "./voz";
+
+// A fala é transcrita também no servidor (Whisper, com os nomes do gabinete)
+definirTranscritor((audio, tipo) => pedirTranscricao(audio, tipo).then((r) => r.texto || ""));
 
 /**
  * A ligação com o Jotinha (um motor só, fora das telas — continua viva com a
@@ -78,7 +81,8 @@ function esperarResposta(g: number) {
   // Espera saber se dá para ouvir no próprio aparelho (normalmente já resolvido)
   prepararReconhecimento().then(() => {
     if (g !== geracao || estado.fase !== "ouvindo") return;
-    definir({ noAparelho: ondeOuve() === "aparelho" });
+    // "No próprio computador" só quando o áudio não vai para o servidor
+    definir({ noAparelho: ondeOuve() === "aparelho" && !transcreveNoServidor() });
     const e = ouvir((t) => { if (g === geracao) definir({ ouvido: t }); });
     escuta = e;
     e.resultado.then((t) => {
@@ -97,6 +101,8 @@ function esperarResposta(g: number) {
       if (g !== geracao) return;
       escuta = null;
       const codigo = err?.message || "";
+      // O celular não deixou gravar junto: volta a ouvir só pelo navegador, sem incomodar
+      if (codigo === "tentar_de_novo") { esperarResposta(g); return; }
       definir({ fase: "parado", erro: mensagemErroVoz(codigo), voz: codigo === "sem_permissao" || codigo === "sem_reconhecimento" || codigo === "sem_microfone" ? false : estado.voz });
     });
   });
@@ -324,6 +330,7 @@ export function encerrarAssistente() {
   aguardando = null;
   perguntouTarefa = null;
   pararTudo();
+  liberarMicrofone();
   definir({ ...INICIAL });
 }
 

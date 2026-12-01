@@ -104,6 +104,7 @@ function sugestoes(caminho: string, protocolo?: string) {
   if (caminho.startsWith("/analises")) return ["Compare este mês com o anterior", "Qual área tem mais atrasos?", "Quem da equipe está mais sobrecarregado?", "Quanto tempo levamos para concluir?"];
   if (caminho.startsWith("/quadros")) return ["Quais são minhas tarefas?", "O que está atrasado nos quadros?", "Cria uma tarefa para amanhã", "Marca uma tarefa como concluída"];
   if (caminho.startsWith("/municipes")) return ["Abre o prontuário de um munícipe", "Registra uma ligação no prontuário", "Quem mais trouxe demandas este ano?"];
+  if (caminho.startsWith("/municipio")) return ["Quais licitações estão abertas na cidade?", "Tem obra em execução no município?", "Quantos habitantes tem a cidade?", "Compare com Campinas"];
   if (caminho.startsWith("/mapa")) return ["Quais bairros têm mais demandas abertas?", "Onde estão as atrasadas?"];
   if (caminho.startsWith("/demandas")) return ["Quero cadastrar uma demanda", "Quais estão atrasadas?", "Quais estão sem responsável?", "O que vence nesta semana?"];
   return ["Quero cadastrar uma demanda", "Resume meu dia", "O que precisa de atenção hoje?", "Como foi este mês?"];
@@ -643,7 +644,7 @@ function Conversa({ uid, nome, contexto, perguntaInicial, onPerguntaUsada, injet
         <div className="flex items-end gap-2">
           <input ref={seletor} type="file" multiple accept={TIPOS_ACEITOS} className="hidden" onChange={(e) => escolherArquivos(e.target.files)} />
           <Button type="button" size="icon" variant="ghost" className="h-10 w-9 shrink-0 text-muted-foreground" onClick={() => seletor.current?.click()} disabled={pensando}
-            aria-label="Anexar foto ou documento" title="Anexar foto ou documento (vai para a demanda)">
+            aria-label="Anexar arquivo (foto, PDF ou vídeo)" title="Anexar arquivo — foto, PDF ou vídeo (vai para a demanda)">
             <Paperclip className="h-4 w-4" />
           </Button>
           <Textarea ref={entrada} value={texto} onChange={(e) => setTexto(e.target.value)} rows={1} placeholder="Pergunte ou peça algo ao Jotinha…"

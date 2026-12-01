@@ -47,6 +47,9 @@ export const conversarComJorginho = (mensagens: { role: "user" | "assistant"; co
   chamar<RespostaConversa>("conversar", { mensagens, contexto });
 
 
+/** Transcreve a fala no servidor (Whisper, com o vocabulário do gabinete). */
+export const pedirTranscricao = (audio: string, tipo: string) => chamar<{ texto: string; modelo?: string }>("transcrever", { audio, tipo });
+
 /** Piadinha para o Jotinha puxar assunto sozinho. */
 export const pedirPiada = (momento: string, evitar: string[] = []) => chamar<{ piada: string }>("piada", { momento, evitar });
 

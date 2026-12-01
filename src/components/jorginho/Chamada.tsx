@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Keyboard, Maximize2, Mic, MicOff, Paperclip, PhoneOff, Send } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { TIPOS_ACEITOS } from "./anexos";
 import { JorginhoAvatar, type Expressao } from "./JorginhoAvatar";
 import { expressaoDaFase, type Fase } from "./ui";
 
@@ -80,9 +81,9 @@ export function Chamada({ variante, fase, mudo, erro, fala, inicio, noAparelho, 
   const seletor = useRef<HTMLInputElement>(null);
   const anexar = onAnexar ? (
     <>
-      <input ref={seletor} type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.heic,.mp4,.webm,.ogg,.mov,.m4v" className="hidden"
+      <input ref={seletor} type="file" multiple accept={TIPOS_ACEITOS} className="hidden"
         onChange={(e) => { onAnexar(e.target.files); e.target.value = ""; }} />
-      <BotaoChamada onClick={() => seletor.current?.click()} rotulo="Anexar foto ou documento"><Paperclip className="h-4 w-4" /></BotaoChamada>
+      <BotaoChamada onClick={() => seletor.current?.click()} rotulo="Anexar arquivo (foto, PDF ou vídeo)"><Paperclip className="h-4 w-4" /></BotaoChamada>
     </>
   ) : null;
   const [teclado, setTeclado] = useState(false);

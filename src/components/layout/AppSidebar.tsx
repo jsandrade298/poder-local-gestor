@@ -1,5 +1,5 @@
 import { NavLink, useLocation } from "react-router-dom";
-import {
+import { Landmark,
   BarChart3,
   FileText,
   Users,
@@ -65,6 +65,7 @@ const allGroups: MenuGroup[] = [
     label: "Análises",
     items: [
       { title: "Análises", url: "/analises", icon: LineChartIcon },
+      { title: "Município", url: "/municipio", icon: Landmark },
       { title: "Visão geral", url: "/visao-geral", icon: BarChart3, enabled: FEATURES.visaoGeral },
       { title: "Balanço de Demandas", url: "/balanco-demandas", icon: PieChart, enabled: FEATURES.balancoDemandas },
     ],
