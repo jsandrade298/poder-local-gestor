@@ -104,6 +104,7 @@ function sugestoes(caminho: string, protocolo?: string) {
   if (caminho.startsWith("/analises")) return ["Compare este mês com o anterior", "Qual área tem mais atrasos?", "Quem da equipe está mais sobrecarregado?", "Quanto tempo levamos para concluir?"];
   if (caminho.startsWith("/quadros")) return ["Quais são minhas tarefas?", "O que está atrasado nos quadros?", "Cria uma tarefa para amanhã", "Marca uma tarefa como concluída"];
   if (caminho.startsWith("/municipes")) return ["Abre o prontuário de um munícipe", "Registra uma ligação no prontuário", "Quem mais trouxe demandas este ano?"];
+  if (caminho.startsWith("/municipio")) return ["Quais licitações estão abertas na cidade?", "Tem obra em execução no município?", "Quantos habitantes tem a cidade?", "Compare com Campinas"];
   if (caminho.startsWith("/mapa")) return ["Quais bairros têm mais demandas abertas?", "Onde estão as atrasadas?"];
   if (caminho.startsWith("/demandas")) return ["Quero cadastrar uma demanda", "Quais estão atrasadas?", "Quais estão sem responsável?", "O que vence nesta semana?"];
   return ["Quero cadastrar uma demanda", "Resume meu dia", "O que precisa de atenção hoje?", "Como foi este mês?"];
@@ -615,7 +616,7 @@ function Conversa({ uid, nome, contexto, perguntaInicial, onPerguntaUsada, injet
                 <div className="flex flex-wrap gap-1.5">
                   {m.respostas.map((r, k) => (
                     <button key={r.rotulo} type="button" onClick={() => usarResposta(r)}
-                      className={cn("rounded-full px-3 py-1 text-xs font-medium", k === 0 ? "bg-primary text-primary-foreground hover:brightness-110" : "border bg-card text-muted-foreground hover:text-foreground")}>
+                      className={cn("rounded-full px-3 py-1 text-xs font-medium", r.destaque ? "bg-primary text-primary-foreground hover:brightness-110" : "border bg-card text-foreground/80 hover:border-primary/50 hover:text-foreground")}>
                       {r.rotulo}
                     </button>
                   ))}
@@ -625,7 +626,7 @@ function Conversa({ uid, nome, contexto, perguntaInicial, onPerguntaUsada, injet
           </div>
         ))}
         {pensando && (
-          <div className="flex items-center gap-2 text-xs text-muted-foreground"><JorginhoAvatar className="h-9 w-8" expressao="ocupado" /> procurando no sistema…</div>
+          <IndicadorPensando pergunta={[...msgs].reverse().find((m) => m.role === "user")?.content || ""} />
         )}
         <div ref={fim} />
       </div>
@@ -643,7 +644,7 @@ function Conversa({ uid, nome, contexto, perguntaInicial, onPerguntaUsada, injet
         <div className="flex items-end gap-2">
           <input ref={seletor} type="file" multiple accept={TIPOS_ACEITOS} className="hidden" onChange={(e) => escolherArquivos(e.target.files)} />
           <Button type="button" size="icon" variant="ghost" className="h-10 w-9 shrink-0 text-muted-foreground" onClick={() => seletor.current?.click()} disabled={pensando}
-            aria-label="Anexar foto ou documento" title="Anexar foto ou documento (vai para a demanda)">
+            aria-label="Anexar arquivo (foto, PDF ou vídeo)" title="Anexar arquivo — foto, PDF ou vídeo (vai para a demanda)">
             <Paperclip className="h-4 w-4" />
           </Button>
           <Textarea ref={entrada} value={texto} onChange={(e) => setTexto(e.target.value)} rows={1} placeholder="Pergunte ou peça algo ao Jotinha…"
@@ -663,6 +664,34 @@ function Conversa({ uid, nome, contexto, perguntaInicial, onPerguntaUsada, injet
         <p className="mt-1.5 text-[10.5px] text-muted-foreground">Ele só vê o que você já pode ver. Nada é salvo sem você confirmar.</p>
       </form>
     </>
+  );
+}
+
+/**
+ * "Pensando…" que não fica parado: o que ele está fazendo (pelo assunto da
+ * pergunta), pontinhos animados e, depois de alguns segundos, o tempo — para
+ * ninguém achar que travou quando a fonte (ex.: PNCP) demora.
+ */
+function IndicadorPensando({ pergunta }: { pergunta: string }) {
+  const [seg, setSeg] = useState(0);
+  useEffect(() => { const t = window.setInterval(() => setSeg((s) => s + 1), 1000); return () => window.clearInterval(t); }, []);
+  const p = pergunta.toLowerCase();
+  const etapas = /licita|obra|ibge|popula|munic[ií]pio|cidade|deputad|pib/.test(p)
+    ? ["consultando os dados públicos…", "falando com IBGE, PNCP, Obrasgov e Câmara…", "essas fontes são lentas, já já sai…"]
+    : /agenda|compromisso|reuni|hor[aá]rio/.test(p) ? ["olhando a agenda…", "conferindo os horários…", "quase lá…"]
+    : /tarefa|cart[aã]o|quadro/.test(p) ? ["olhando os quadros…", "procurando as tarefas…", "quase lá…"]
+    : /m[eê]s|semana|compar|an[aá]lis|quant|atras|[aá]rea/.test(p) ? ["contando as demandas…", "comparando os números…", "montando a resposta…"]
+    : ["procurando no sistema…", "juntando as informações…", "montando a resposta…"];
+  const texto = etapas[Math.min(etapas.length - 1, Math.floor(seg / 4))];
+  return (
+    <div className="flex items-center gap-2 text-xs text-muted-foreground" role="status" aria-live="polite">
+      <JorginhoAvatar className="h-9 w-8 shrink-0" expressao="ocupado" />
+      <span className="inline-flex items-center gap-2 rounded-2xl rounded-tl-sm bg-muted/60 px-3 py-2">
+        <span className="inline-flex gap-0.5" aria-hidden>{[0, 1, 2].map((i) => <span key={i} className="h-1.5 w-1.5 animate-bounce rounded-full bg-primary/70" style={{ animationDelay: `${i * 0.15}s` }} />)}</span>
+        <span>{texto}</span>
+        {seg >= 5 && <span className="tabular-nums text-muted-foreground/70">{seg}s</span>}
+      </span>
+    </div>
   );
 }
 

@@ -8,7 +8,8 @@ import { supabase } from "@/integrations/supabase/client";
  * atividade nela). Só demandas guardam arquivos no sistema.
  */
 
-export const TIPOS_ACEITOS = ".pdf,.jpg,.jpeg,.png,.gif,.webp,.heic,.mp4,.webm,.ogg,.mov,.m4v";
+/** Os mesmos tipos dos formulários de demanda (PDF, imagens e vídeos) */
+export const TIPOS_ACEITOS = ".pdf,.jpg,.jpeg,.png,.gif,.webp,.heic,.heif,.mp4,.webm,.ogg,.mov,.avi,.mkv,.m4v";
 const MAX_MB = 50;
 
 /** Fica só com PDF, imagem e vídeo de até 50 MB (o que a demanda aceita). */

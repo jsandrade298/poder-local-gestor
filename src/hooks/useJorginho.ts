@@ -24,7 +24,9 @@ export type AcaoJorginho =
   | { tipo: "mudar_prazo"; demandaId: string; protocolo: string; titulo: string; prazo: string }
   | { tipo: "comentar"; demandaId: string; protocolo: string; titulo: string; texto: string; atividade?: string; tituloAtividade?: string | null; quando?: string | null; propositura?: string | null; statusPropositura?: string | null; linkPropositura?: string | null }
   /** Abre o formulário na tela e o Jotinha preenche junto (não salva nada sozinho) */
-  | { tipo: "abrir_formulario"; formulario: "nova_demanda"; valores?: Record<string, string> };
+  | { tipo: "abrir_formulario"; formulario: "nova_demanda"; valores?: Record<string, string> }
+  /** Botões de resposta rápida (ex.: escolher entre homônimos); não muda nada */
+  | { tipo: "opcoes"; opcoes: { rotulo: string; enviar: string }[] };
 
 export interface RespostaConversa { resposta: string; acoes: AcaoJorginho[]; uso?: { hoje: number; limite: number }; modelo?: string }
 
@@ -46,6 +48,9 @@ async function chamar<T>(acao: string, corpo: Record<string, unknown> = {}): Pro
 export const conversarComJorginho = (mensagens: { role: "user" | "assistant"; content: string }[], contexto: Record<string, unknown>) =>
   chamar<RespostaConversa>("conversar", { mensagens, contexto });
 
+
+/** Transcreve a fala no servidor (Whisper, com o vocabulário do gabinete). */
+export const pedirTranscricao = (audio: string, tipo: string) => chamar<{ texto: string; modelo?: string }>("transcrever", { audio, tipo });
 
 /** Piadinha para o Jotinha puxar assunto sozinho. */
 export const pedirPiada = (momento: string, evitar: string[] = []) => chamar<{ piada: string }>("piada", { momento, evitar });

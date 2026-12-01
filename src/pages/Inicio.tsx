@@ -11,6 +11,7 @@ import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { NovaDemandaDialog } from "@/components/forms/NovaDemandaDialog";
 import { MinhaSemana } from "@/components/inicio/MinhaSemana";
+import { NossoMunicipio } from "@/components/inicio/NossoMunicipio";
 import { DemandaRapida } from "@/components/demandas/DemandaRapida";
 import { useContagemLixeira, DIAS_LIXEIRA } from "@/components/demandas/LixeiraDemandas";
 import { Avatar } from "@/components/quadros/CartaoProjetoDrawer";
@@ -524,6 +525,7 @@ export default function Inicio() {
 
         {/* ── Para olhar de relance ── */}
         <div className="space-y-4 md:space-y-5 min-w-0">
+          {uid && <NossoMunicipio />}
           {/* Aniversariantes: sem ninguém no dia, uma linha discreta (o bloco não fica vazio) */}
           {aniversariantes.isError ? (
             <Bloco titulo="Aniversariantes de hoje" icone={Cake}>

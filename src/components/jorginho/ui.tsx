@@ -2,6 +2,7 @@ import { useRef, type ReactNode } from "react";
 import { Keyboard, Loader2, Mic, MicOff, Paperclip, PhoneOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { TIPOS_ACEITOS } from "./anexos";
 import { JorginhoAvatar, type Expressao } from "./JorginhoAvatar";
 
 /**
@@ -85,9 +86,9 @@ export function FaixaLigacao({ fase, legenda, ouvido, erro, voz, temVoz, onMic, 
             )}
             {onAnexar && (
               <>
-                <input ref={seletor} type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.heic,.mp4,.webm,.ogg,.mov,.m4v" className="hidden"
+                <input ref={seletor} type="file" multiple accept={TIPOS_ACEITOS} className="hidden"
                   onChange={(e) => { onAnexar(e.target.files); e.target.value = ""; }} />
-                <Button type="button" size="icon" variant="ghost" className="h-7 w-7" onClick={() => seletor.current?.click()} title="Anexar foto ou documento" aria-label="Anexar foto ou documento">
+                <Button type="button" size="icon" variant="ghost" className="h-7 w-7" onClick={() => seletor.current?.click()} title="Anexar arquivo (foto, PDF ou vídeo)" aria-label="Anexar arquivo (foto, PDF ou vídeo)">
                   <Paperclip className="h-3.5 w-3.5" />
                 </Button>
               </>

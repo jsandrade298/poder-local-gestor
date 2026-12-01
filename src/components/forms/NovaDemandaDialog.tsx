@@ -16,8 +16,9 @@ import { useDemandaStatus } from "@/hooks/useDemandaStatus";
 import { AnexoPreviewDialog, LocalFileThumbnail, isPreviewable } from "@/components/ui/AnexoPreview";
 import { useAuth } from "@/contexts/AuthContext";
 import { aplicarBusca, CAMPOS_PADRAO_MUNICIPE } from "@/lib/busca";
+import { ordenarParecidos, pedacosDoNome } from "@/lib/nomesParecidos";
 import { BarraJotinha } from "@/components/jorginho/BarraJotinha";
-import { iniciarAssistente } from "@/components/jorginho/assistente";
+import { estadoLigacao, iniciarAssistente, responderAssistente } from "@/components/jorginho/assistente";
 import { abrirFormularioComJotinha, avisarFalhaSalvar, avisarSalvo, registrarFormulario, type CampoFormulario, type ResultadoPreencher } from "@/components/jorginho/formulario";
 
 interface NovaDemandaDialogProps {
@@ -427,21 +428,32 @@ export function NovaDemandaDialog({ trigger, abrirAoMontar, aberto, onAbertoChan
     }
   };
 
-  /** Homônimos oferecidos na última pergunta ("qual deles?") */
-  const candidatos = useRef<{ id: string; nome: string; bairro: string | null }[]>([]);
+  /** Homônimos (ou nomes parecidos) oferecidos na última pergunta ("qual deles?") — também aparecem como botões no campo */
+  type Candidato = { id: string; nome: string; bairro: string | null; demandas?: number };
+  const candidatos = useRef<Candidato[]>([]);
+  const [opcoesMunicipe, setOpcoesMunicipe] = useState<Candidato[]>([]);
   const escolherMunicipe = async (m: { id: string; nome: string }) => {
     destacar("municipe");
     atual.current.municipeNome = m.nome;
     candidatos.current = [];
+    setOpcoesMunicipe([]);
     aplicar({ municipe_id: m.id });
     await esperar(300);
   };
+  /** Quantas demandas cada um já tem (ajuda a saber quem é quem) */
+  const comDemandas = async (lista: Candidato[]) => Promise.all(lista.map(async (m) => {
+    const { count } = await supabase.from("demandas").select("id", { count: "exact", head: true }).eq("municipe_id", m.id);
+    return { ...m, demandas: count ?? 0 };
+  }));
+  const descreverCandidato = (m: Candidato) => `${m.nome}${m.bairro ? `, do ${m.bairro}` : ""}${m.demandas ? `, com ${m.demandas} ${m.demandas === 1 ? "demanda" : "demandas"}` : ""}`;
   /** Entre os homônimos oferecidos: pelo nome, pelo bairro ou pela ordem ("o primeiro", "o segundo"). */
   const escolherEntreCandidatos = (dito: string) => {
     const lista = candidatos.current;
     if (!lista.length) return null;
     const n = normalizar(dito);
-    const ordem = [/\b(primeir|1)/, /\b(segund|2)/, /\b(terceir|3)/, /\b(quart|4)/].findIndex((r) => r.test(n));
+    // Uma sugestão só: "sim", "é esse", "isso"
+    if (lista.length === 1 && /^(sim|isso|esse|essa|e esse|e essa|e ele|e ela|exato|correto|pode|confirmo|certo)\b/.test(n)) return lista[0];
+    const ordem = [/\b(primeir|1)/, /\b(segund|2)/, /\b(terceir|3)/, /\b(quart|4)/, /\b(quint|5)/].findIndex((r) => r.test(n));
     if (ordem >= 0 && lista[ordem]) return lista[ordem];
     if (/\bultim/.test(n)) return lista[Math.min(lista.length, 4) - 1];
     const porNome = lista.filter((m) => normalizar(m.nome) === n || n.includes(normalizar(m.nome)));
@@ -455,18 +467,38 @@ export function NovaDemandaDialog({ trigger, abrirAoMontar, aberto, onAbertoChan
   const resolverMunicipe = async (nome: string): Promise<string | null> => {
     const daLista = escolherEntreCandidatos(nome);
     if (daLista) { await escolherMunicipe(daLista); return null; }
-    let q = supabase.from("municipes").select("id, nome, bairro").order("nome").limit(6);
+    let q = supabase.from("municipes").select("id, nome, bairro").order("nome").limit(8);
     if (isRepresentante && user?.id) q = q.eq("representante_id", user.id);
     q = aplicarBusca(q, nome, { campos: CAMPOS_PADRAO_MUNICIPE });
     const { data } = await q;
-    const lista = (data ?? []) as { id: string; nome: string; bairro: string | null }[];
+    const lista = (data ?? []) as Candidato[];
     const exatos = lista.filter((m) => normalizar(m.nome) === normalizar(nome));
     const escolhido = lista.length === 1 ? lista[0] : exatos.length === 1 ? exatos[0] : null;
     if (escolhido) { await escolherMunicipe(escolhido); return null; }
-    if (!lista.length) return `Não achei ${nome} no cadastro de munícipes. É alguém novo? Se for, posso cadastrar ${nome} agora.`;
-    candidatos.current = lista.slice(0, 4);
-    const nomes = candidatos.current.map((m, i) => `${["o primeiro", "o segundo", "o terceiro", "o quarto"][i]}, ${m.nome}${m.bairro ? `, do ${m.bairro}` : ""}`);
-    return `Achei ${lista.length >= 6 ? "vários" : lista.length} munícipes com esse nome: ${nomes.join("; ")}. Qual deles?`;
+    const ordinais = ["o primeiro", "o segundo", "o terceiro", "o quarto", "o quinto"];
+    if (!lista.length) {
+      // Nada com esse nome: procura nomes parecidos (a voz pode ter trocado uma letra: "Ruan" × "Juan")
+      const pedacos = pedacosDoNome(nome);
+      if (pedacos.length) {
+        let q2 = supabase.from("municipes").select("id, nome, bairro").limit(300);
+        if (isRepresentante && user?.id) q2 = q2.eq("representante_id", user.id);
+        q2 = q2.or(pedacos.map((p) => `busca.ilike.%${p}%`).join(","));
+        const { data: d2 } = await q2;
+        const parecidos = await comDemandas(ordenarParecidos(nome, (d2 ?? []) as Candidato[]).slice(0, 4));
+        if (parecidos.length) {
+          candidatos.current = parecidos;
+          setOpcoesMunicipe(parecidos);
+          return parecidos.length === 1
+            ? `Não achei ${nome} no cadastro. Será que é ${descreverCandidato(parecidos[0])}? Se for, diga sim; se for alguém novo, diga que é novo.`
+            : `Não achei ${nome} exatamente, mas tem nomes parecidos: ${parecidos.map((m, i) => `${ordinais[i]}, ${descreverCandidato(m)}`).join("; ")}. É algum deles, ou é alguém novo?`;
+        }
+      }
+      return `Não achei ${nome} no cadastro de munícipes. É alguém novo? Se for, posso cadastrar ${nome} agora.`;
+    }
+    candidatos.current = await comDemandas(lista.slice(0, 5));
+    setOpcoesMunicipe(candidatos.current);
+    const nomes = candidatos.current.map((m, i) => `${ordinais[i]}, ${descreverCandidato(m)}`);
+    return `Achei ${lista.length >= 6 ? "vários" : lista.length} munícipes com esse nome: ${nomes.join("; ")}. Qual deles?${lista.length >= 6 ? " Se não for nenhum, me diga o bairro." : ""}`;
   };
 
   /** Munícipe novo (a pessoa confirmou que não está no cadastro): cadastra e já coloca na demanda. */
@@ -553,6 +585,8 @@ export function NovaDemandaDialog({ trigger, abrirAoMontar, aberto, onAbertoChan
         }
         case "municipe": {
           if (v.municipe_novo) break; // vai ser cadastrado logo abaixo
+          // Já escolhido (ex.: tocou no botão): a IA só repetiu o nome
+          if (atual.current.formData.municipe_id && normalizar(bruto) === normalizar(atual.current.municipeNome)) { aplicados.push(campo); break; }
           const aviso = await resolverMunicipe(bruto);
           if (aviso) avisos.push(aviso); else aplicados.push(campo);
           break;
@@ -713,6 +747,25 @@ export function NovaDemandaDialog({ trigger, abrirAoMontar, aberto, onAbertoChan
                   placeholder="Buscar por nome, telefone ou bairro..."
                   representanteId={isRepresentante ? user?.id : undefined}
                 />
+                {opcoesMunicipe.length > 0 && !formData.municipe_id && (
+                  <div className="rounded-md border border-primary/20 bg-primary/5 p-2">
+                    <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">O Jotinha achou estes — toque para escolher:</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {opcoesMunicipe.map((m) => (
+                        <button key={m.id} type="button" onClick={async () => {
+                          await escolherMunicipe(m);
+                          // Na ligação, o Jotinha fica sabendo e segue para a próxima pergunta
+                          const l = estadoLigacao();
+                          if (l.ativo && l.modo === "formulario") responderAssistente(`É ${m.nome}${m.bairro ? `, do ${m.bairro}` : ""}.`);
+                        }}
+                          className="rounded-full border bg-background px-2.5 py-1 text-left text-xs hover:border-primary/50">
+                          <span className="font-medium">{m.nome}</span>
+                          {(m.bairro || m.demandas) && <span className="text-muted-foreground"> · {[m.bairro, m.demandas ? `${m.demandas} dem.` : ""].filter(Boolean).join(" · ")}</span>}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2">

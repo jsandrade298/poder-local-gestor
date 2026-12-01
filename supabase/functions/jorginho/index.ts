@@ -181,9 +181,10 @@ const FERRAMENTAS = [
   { type: "function", function: { name: "minhas_tarefas", description: "Cartões dos quadros com quem pergunta (responsável ou colaborando), em aberto, com id, etapa, quadro e prazo.", parameters: { type: "object", properties: {} } } },
   { type: "function", function: { name: "tarefas_do_quadro", description: "Cartões de um quadro (projeto ou 'meu quadro') por etapa, com responsável e prazo; pode filtrar só os atrasados ou de uma pessoa.", parameters: { type: "object", properties: { quadro: { type: "string" }, atrasadas: { type: "boolean" }, responsavel: { type: "string" } }, required: ["quadro"] } } },
   { type: "function", function: { name: "agenda", description: "Compromissos da agenda (mandato e pessoal) a partir de uma data, com hora e se a pessoa pode editar.", parameters: { type: "object", properties: { a_partir_de: { type: "string", description: "AAAA-MM-DD; padrão hoje" }, dias: { type: "integer", minimum: 1, maximum: 14 }, busca: { type: "string", description: "Texto para procurar no título/local" } } } } },
+  { type: "function", function: { name: "dados_municipio", description: "Dados públicos de um MUNICÍPIO (cidade): população e PIB (IBGE), licitações com proposta aberta (PNCP), obras com recursos públicos (Obrasgov) e deputados federais do estado (Câmara). Sem nome, usa o município do gabinete. Use para contexto de demandas, análises e para responder sobre a cidade.", parameters: { type: "object", properties: { municipio: { type: "string", description: "Nome do município, ex.: 'Campinas' ou 'Campinas - SP'; vazio = o do gabinete" }, foco: { type: "string", enum: ["resumo", "licitacoes", "obras", "deputados"] }, busca: { type: "string", description: "Palavra para filtrar licitações/obras (ex.: 'asfalto', 'escola')" } } } } },
   { type: "function", function: { name: "buscar_municipe", description: "Procura munícipes pelo nome e diz quantas demandas cada um tem (sem dados de contato).", parameters: { type: "object", properties: { nome: { type: "string" } }, required: ["nome"] } } },
   { type: "function", function: { name: "ver_municipe", description: "Prontuário de um munícipe pelo nome: bairro, demandas dele e últimos registros do prontuário (sem dados de contato). Se houver homônimos, devolve a lista para a pessoa escolher.", parameters: { type: "object", properties: { nome: { type: "string" } }, required: ["nome"] } } },
-  { type: "function", function: { name: "abrir_tela", description: "Abre na tela uma demanda, o prontuário de um munícipe, um quadro ou uma tela do sistema (não muda nada; abre na hora).", parameters: { type: "object", properties: { demanda: { type: "string", description: "Protocolo" }, municipe: { type: "string", description: "Nome do munícipe" }, quadro: { type: "string", description: "Nome do quadro ('meu quadro' = o pessoal)" }, caminho: { type: "string", enum: ["/inicio", "/demandas", "/municipes", "/quadros", "/agenda", "/mapa", "/analises"] } } } } },
+  { type: "function", function: { name: "abrir_tela", description: "Abre na tela uma demanda, o prontuário de um munícipe, um quadro ou uma tela do sistema (não muda nada; abre na hora).", parameters: { type: "object", properties: { demanda: { type: "string", description: "Protocolo" }, municipe: { type: "string", description: "Nome do munícipe" }, quadro: { type: "string", description: "Nome do quadro ('meu quadro' = o pessoal)" }, caminho: { type: "string", enum: ["/inicio", "/demandas", "/municipes", "/quadros", "/agenda", "/mapa", "/analises", "/municipio"] } } } } },
   { type: "function", function: { name: "abrir_formulario_demanda", description: "Abre o formulário de NOVA DEMANDA na tela; você e a pessoa preenchem juntos, conversando (ela pode responder por voz). Use sempre que a pessoa quiser cadastrar/registrar/abrir uma demanda. Passe só o que ela já contou. 'titulo' é uma manchete curta (3 a 8 palavras), NUNCA o relato.", parameters: { type: "object", properties: { titulo: { type: "string", description: "Manchete curta, ex.: 'Poste apagado na Rua das Flores'" }, descricao: { type: "string", description: "O relato, se ela já contou" }, municipe: { type: "string", description: "Nome de quem pediu, se disse" }, bairro: { type: "string" }, logradouro: { type: "string" }, area: { type: "string" }, responsavel: { type: "string", description: "Quem da equipe cuida, se disse ('eu' = quem fala)" }, prioridade: PRIORIDADE } } } },
   { type: "function", function: { name: "preparar_whatsapp", description: "Prepara um RASCUNHO de mensagem de WhatsApp para o munícipe de uma demanda (a pessoa revisa, copia ou abre no WhatsApp; nada é enviado sozinho). Leia a demanda com ver_demanda antes, para escrever com o que aconteceu de fato.", parameters: { type: "object", properties: { protocolo: { type: "string" }, mensagem: { type: "string", description: "O texto, cordial e simples, começando pelo primeiro nome do munícipe; sem prometer o que não depende do gabinete; até ~700 caracteres" } }, required: ["protocolo", "mensagem"] } } },
   // ── Propostas (a pessoa confirma antes) ──
@@ -217,7 +218,9 @@ type Acao =
   | { tipo: "mudar_responsavel"; demandas: Demandinha[]; pessoaId: string; pessoaNome: string }
   | { tipo: "mudar_prazo"; demandaId: string; protocolo: string; titulo: string; prazo: string }
   | { tipo: "comentar"; demandaId: string; protocolo: string; titulo: string; texto: string; atividade?: string; tituloAtividade?: string | null; quando?: string | null; propositura?: string | null; statusPropositura?: string | null; linkPropositura?: string | null }
-  | { tipo: "abrir_formulario"; formulario: "nova_demanda"; valores: Record<string, string> };
+  | { tipo: "abrir_formulario"; formulario: "nova_demanda"; valores: Record<string, string> }
+  /** Botões de resposta rápida (ex.: escolher entre homônimos); não muda nada */
+  | { tipo: "opcoes"; opcoes: { rotulo: string; enviar: string }[] };
 
 async function demandaPorProtocolo(c: Contexto, protocolo: string) {
   const p = String(protocolo || "").replace(/^#/, "").trim();
@@ -225,18 +228,72 @@ async function demandaPorProtocolo(c: Contexto, protocolo: string) {
   return data as null | { id: string; protocolo: string; titulo: string };
 }
 
-/** Acha UM munícipe pelo nome; com homônimos, devolve a lista (nome + bairro) para a pessoa escolher. */
-async function municipeUnico(c: Contexto, nome: string): Promise<{ municipe: { id: string; nome: string; bairro: string | null } } | { lista: { nome: string; bairro: string | null }[] } | { erro: string }> {
+// Nomes parecidos ("Ruan Silva" × "Juan Silva"); cópia de src/lib/nomesParecidos.ts
+const chaveNome = (t: string) => normalizar(t).replace(/[^a-z ]/g, " ").replace(/ph/g, "f").replace(/th/g, "t").replace(/y/g, "i").replace(/w/g, "v").replace(/k/g, "c")
+  .replace(/\bh/g, "").replace(/z\b/g, "s").replace(/([a-z])\1+/g, "$1").replace(/\s+/g, " ").trim();
+function distanciaTexto(a: string, b: string) {
+  if (!a.length) return b.length; if (!b.length) return a.length;
+  let ant = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(ant[j] + 1, cur[j - 1] + 1, ant[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    ant = cur;
+  }
+  return ant[b.length];
+}
+function semelhancaNome(dito: string, cadastrado: string) {
+  const sem = (x: string) => chaveNome(x).split(" ").filter((w) => w && !["da", "de", "do", "das", "dos", "e"].includes(w));
+  const pa = sem(dito), pb = sem(cadastrado);
+  if (!pa.length || !pb.length) return 0;
+  if (pa.join(" ") === pb.join(" ")) return 1;
+  const sim = (w: string, v: string) => 1 - distanciaTexto(w, v) / Math.max(w.length, v.length);
+  const media = pa.map((w) => Math.max(...pb.map((v) => sim(w, v)))).reduce((x, y) => x + y, 0) / pa.length;
+  return media * 0.75 + sim(pa[0], pb[0]) * 0.25;
+}
+
+type Candidato = { id: string; nome: string; bairro: string | null; demandas?: number; ultima?: string | null };
+/** Para a pessoa saber quem é quem: bairro, quantas demandas e a última (sem contato). */
+async function detalharCandidatos(c: Contexto, lista: Candidato[]) {
+  return Promise.all(lista.map(async (m) => {
+    const { data, count } = await c.sb.from("demandas").select("titulo", { count: "exact" }).eq("municipe_id", m.id).order("created_at", { ascending: false }).limit(1);
+    return { ...m, demandas: count ?? 0, ultima: (data?.[0] as any)?.titulo ?? null };
+  }));
+}
+
+/**
+ * Acha UM munícipe pelo nome. Com homônimos, devolve a lista (bairro, nº de
+ * demandas e a última) para a pessoa escolher; sem ninguém com esse nome,
+ * procura nomes parecidos (a voz pode ter trocado uma letra).
+ */
+async function municipeUnico(c: Contexto, nome: string): Promise<{ municipe: Candidato } | { lista: Candidato[]; parecidos?: boolean } | { erro: string }> {
   const n = String(nome || "").trim();
   if (n.length < 2) return { erro: "Diga o nome do munícipe." };
+  const palavras = normalizar(n).replace(/[%_,()"\\]/g, " ").split(/\s+/).filter(Boolean);
   let q = c.sb.from("municipes").select("id, nome, bairro");
-  for (const p of normalizar(n).replace(/[%_,()"\\]/g, " ").split(/\s+/).filter(Boolean)) q = q.ilike("busca", `%${p}%`);
-  const { data } = await q.order("nome").limit(6);
-  const lista = (data ?? []) as { id: string; nome: string; bairro: string | null }[];
-  if (!lista.length) return { erro: `Não achei "${n}" no cadastro de munícipes.` };
+  for (const p of palavras) q = q.ilike("busca", `%${p}%`);
+  const { data } = await q.order("nome").limit(8);
+  const lista = (data ?? []) as Candidato[];
   const exatos = lista.filter((m) => normalizar(m.nome) === normalizar(n));
   if (lista.length === 1 || exatos.length === 1) return { municipe: lista.length === 1 ? lista[0] : exatos[0] };
-  return { lista: lista.map((m) => ({ nome: m.nome, bairro: m.bairro })) };
+  if (lista.length) return { lista: await detalharCandidatos(c, lista.slice(0, 6)) };
+  // Ninguém com esse nome: nomes parecidos, buscando por qualquer pedaço (ex.: o sobrenome)
+  const pedacos = [...new Set(palavras.filter((w) => w.length >= 3 && !["das", "dos"].includes(w)))].slice(0, 4);
+  if (!pedacos.length) return { erro: `Não achei "${n}" no cadastro de munícipes.` };
+  const { data: d2 } = await c.sb.from("municipes").select("id, nome, bairro").or(pedacos.map((p) => `busca.ilike.%${p}%`).join(",")).limit(300);
+  const parecidos = ((d2 ?? []) as Candidato[]).map((m) => ({ m, s: semelhancaNome(n, m.nome) })).filter((x) => x.s >= 0.72).sort((a, b) => b.s - a.s).slice(0, 5).map((x) => x.m);
+  if (!parecidos.length) return { erro: `Não achei "${n}" no cadastro de munícipes, nem nome parecido.` };
+  return { lista: await detalharCandidatos(c, parecidos), parecidos: true };
+}
+
+/** Homônimos viram botões na conversa ("É Juan Silva, do Centro") e a IA recebe a lista para perguntar. */
+function oferecerCandidatos(acoes: Acao[], r: { lista: Candidato[]; parecidos?: boolean }, pedido: string) {
+  acoes.push({ tipo: "opcoes", opcoes: r.lista.slice(0, 5).map((m) => ({ rotulo: `${m.nome}${m.bairro ? ` · ${m.bairro}` : ""}`, enviar: `${pedido}: é ${m.nome}${m.bairro ? `, do bairro ${m.bairro}` : ""}.` })) });
+  return {
+    [r.parecidos ? "nomes_parecidos" : "homonimos"]: r.lista.map((m) => ({ nome: m.nome, bairro: m.bairro, demandas: m.demandas, ultima_demanda: m.ultima })),
+    obs: r.parecidos
+      ? "Ninguém com esse nome exato; estes são parecidos (a voz pode ter trocado letras). Pergunte se é algum deles (os botões já aparecem na tela) ou se é alguém novo."
+      : "Há mais de um com esse nome. Pergunte qual (pelo bairro ou pela última demanda); os botões já aparecem na tela.",
+  };
 }
 
 /** Chama a função google-agenda com o login de quem pergunta (as mesmas regras da tela Agenda). */
@@ -449,6 +506,41 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
         link: `/agenda?dia=${de}`,
       };
     }
+    case "dados_municipio": {
+      const chamar = async (acao: string, corpo: Record<string, unknown> = {}) => {
+        const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/dados-publicos`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${c.token}`, apikey: Deno.env.get("SUPABASE_ANON_KEY")!, "Content-Type": "application/json" },
+          body: JSON.stringify({ acao, ...corpo }),
+        });
+        return await r.json().catch(() => ({}));
+      };
+      let ibge: number | undefined;
+      if (a.municipio) {
+        const r = await chamar("municipios", { busca: a.municipio });
+        const lista = r.municipios ?? [];
+        if (!lista.length) return { erro: `Não achei o município "${a.municipio}".` };
+        const exato = lista.filter((m: any) => normalizar(m.nome) === normalizar(String(a.municipio).split(/\s*[-/,]\s*/)[0]));
+        if (exato.length > 1) return { varios: exato.map((m: any) => `${m.nome}/${m.uf}`), obs: "Pergunte de qual estado." };
+        ibge = (exato[0] ?? lista[0]).id;
+      }
+      const p = await chamar("painel", ibge ? { ibge } : {});
+      if (!p.municipio) return { erro: "O gabinete ainda não definiu o município. Peça para escolher na tela Município.", link: "/municipio" };
+      const filtro = (t: string) => !a.busca || normalizar(t).includes(normalizar(a.busca));
+      const foco = a.foco || "resumo";
+      const out: Record<string, unknown> = { municipio: `${p.municipio.nome}/${p.municipio.uf}`, link: `/municipio?ibge=${p.municipio.id}` };
+      if (p.ibge && (foco === "resumo")) out.ibge = { populacao_estimada: p.ibge.populacao_estimada, censo_2022: p.ibge.populacao_censo?.valor, area_km2: p.ibge.area_km2?.valor, pib: p.ibge.pib, pib_per_capita: p.ibge.pib_per_capita };
+      if (p.licitacoes && (foco === "resumo" || foco === "licitacoes")) {
+        const l = (p.licitacoes.lista ?? []).filter((x: any) => filtro(`${x.objeto} ${x.orgao}`));
+        out.licitacoes_abertas = { total: p.licitacoes.total, mostrando: l.slice(0, foco === "licitacoes" ? 10 : 4).map((x: any) => ({ objeto: String(x.objeto).slice(0, 160), orgao: x.orgao, esfera: x.esfera, encerra: String(x.encerra || "").slice(0, 10), valor_estimado: x.valor_estimado, link: x.link })) };
+      } else if (p.atualizando?.includes("licitacoes")) out.licitacoes_abertas = "ainda carregando (o PNCP é lento); peça para perguntar de novo em um minuto";
+      if (p.obras && (foco === "resumo" || foco === "obras")) {
+        const o = (p.obras.lista ?? []).filter((x: any) => filtro(`${x.nome} ${x.descricao}`));
+        out.obras = { registros_no_obrasgov: p.obras.total, situacoes_na_amostra: p.obras.situacoes, mostrando: o.slice(0, foco === "obras" ? 10 : 4).map((x: any) => ({ nome: x.nome, situacao: x.situacao, responsavel: x.responsavel, valor_previsto: x.valor_previsto, fim_previsto: x.fim_previsto })) };
+      }
+      if (p.deputados && (foco === "resumo" || foco === "deputados")) out.deputados_federais = { uf: p.deputados.uf, total: p.deputados.total, por_partido: p.deputados.por_partido, ...(foco === "deputados" ? { nomes: p.deputados.lista.map((x: any) => `${x.nome} (${x.partido})`) } : {}) };
+      return out;
+    }
     case "buscar_municipe": {
       const nome = String(a.nome || "").trim();
       if (nome.length < 2) return { erro: "Diga ao menos 2 letras do nome." };
@@ -459,6 +551,11 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
         const { count } = await c.sb.from("demandas").select("id", { count: "exact", head: true }).eq("municipe_id", m.id);
         return { nome: m.nome, bairro: m.bairro || null, demandas: count ?? 0, link: `/municipes?q=${encodeURIComponent(m.nome)}` };
       }));
+      if (!lista.length) {
+        const r = await municipeUnico(c, nome);
+        if ("lista" in r) return oferecerCandidatos(acoes, r, "Fala do munícipe");
+        if ("municipe" in r) return { encontrados: [{ nome: r.municipe.nome, bairro: r.municipe.bairro }] };
+      }
       return { encontrados: lista };
     }
     case "tarefas_do_quadro": {
@@ -559,7 +656,7 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
     }
     case "ver_municipe": {
       const r = await municipeUnico(c, a.nome);
-      if ("lista" in r) return { homonimos: r.lista, obs: "Pergunte qual deles (pelo bairro)." };
+      if ("lista" in r) return oferecerCandidatos(acoes, r, "Abre o prontuário");
       if ("erro" in r) return r;
       const m = r.municipe;
       const [dm, at, ex] = await Promise.all([
@@ -577,7 +674,7 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
     }
     case "propor_registro_prontuario": {
       const r = await municipeUnico(c, a.municipe);
-      if ("lista" in r) return { homonimos: r.lista, obs: "Pergunte qual deles antes de registrar." };
+      if ("lista" in r) return oferecerCandidatos(acoes, r, "O registro é para outra pessoa");
       if ("erro" in r) return r;
       const tipo = ["anotacao", "ligacao", "reuniao", "visita", "whatsapp", "email", "atendimento", "evento"].includes(a.tipo) ? a.tipo : "anotacao";
       const texto = String(a.texto || "").slice(0, 3000);
@@ -671,7 +768,7 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
         link = linkDemanda(d.protocolo); rotulo = `a demanda ${d.titulo}`;
       } else if (a.municipe) {
         const r = await municipeUnico(c, a.municipe);
-        if ("lista" in r) return { homonimos: r.lista, obs: "Pergunte qual deles." };
+        if ("lista" in r) return oferecerCandidatos(acoes, r, "Abre o prontuário");
         if ("erro" in r) return r;
         link = `/municipes?abrir=${r.municipe.id}&aba=prontuario`; rotulo = `o prontuário de ${primeiroNome(r.municipe.nome)}`;
       } else if (a.quadro) {
@@ -740,6 +837,7 @@ Telas do Jorgeus (menu lateral; no celular, barra inferior + menu):
 - Quadros (/quadros): Meu quadro (pessoal), projetos com membros; cartões com responsável, colaboradores, prazo, prioridade, checklist, comentários e demandas vinculadas; arrastar o cartão muda a etapa (a última conta como concluída); botão "Demanda" traz demandas com filtros.
 - Agenda (/agenda): Google Agenda do mandato e pessoal; dia/semana/mês/lista/livres; clique num horário vazio para criar rápido; "Pedir horário" (até 3 opções) para quem não é editor; busca.
 - Mapa (/mapa): demandas e munícipes no mapa.
+- Município (/municipio): dados públicos da cidade do gabinete (ou de outra, pela busca) — IBGE, licitações abertas (PNCP), obras (Obrasgov), deputados federais do estado.
 - Análises (/analises): período (semana, quinzena, mês, personalizado), filtros de área e responsável, funil das recebidas, por área, atendimento (primeira resposta, munícipes), equipe; "Relatório" gera PDF de gestão e resumo para WhatsApp; "Exportar planilha".
 - Gabinete: Usuários, Tags, Categorias, Áreas, Configurações.
 `;
@@ -922,7 +1020,7 @@ const PERGUNTAS: Record<string, string[]> = {
   bairro: ["Em qual bairro?", "E o bairro?"],
   area: ["Isso fica com qual área do gabinete?"],
   data_prazo: ["Tem algum prazo para resolver?", "Tem prazo pra isso?"],
-  anexos: ["Tem alguma foto ou documento para anexar? Se tiver, toque no clipe aqui em cima. Se não, é só dizer que não tem.", "Quer anexar uma foto ou um documento? Toque no clipe ali em cima, ou diga que não precisa."],
+  anexos: ["Tem algum arquivo para anexar, como foto, PDF ou vídeo? Se tiver, toque no clipe aqui em cima. Se não, é só dizer que não tem.", "Quer anexar algum arquivo, foto, PDF ou vídeo? Toque no clipe ali em cima, ou diga que não precisa."],
   responsavel: ["Quem da equipe vai cuidar disso? Se for você, é só dizer eu.", "Quem vai ficar responsável pela demanda? Pode ser você ou alguém da equipe."],
 };
 const umaDe = (xs: string[]) => xs[Math.floor(Math.random() * xs.length)];
@@ -1051,6 +1149,62 @@ Responda APENAS com um objeto JSON:
   return { fala: [confirmacao, pergunta].filter(Boolean).join(" "), confirmacao, pergunta, preencher, pulados, enviar, encerrar };
 }
 
+// ── Transcrição da voz (Groq Whisper) ────────────────────────────────
+// O navegador decide quando a pessoa terminou de falar; o áudio vem para cá e
+// o Whisper transcreve com uma "cola" de vocabulário do gabinete (equipe,
+// áreas, bairros, município), que acerta muito mais os nomes próprios.
+
+const vocabularios = new Map<string, { texto: string; ate: number }>();
+async function vocabulario(c: Contexto) {
+  const v = vocabularios.get(c.tenantId);
+  if (v && v.ate > Date.now()) return v.texto;
+  const { data } = await c.sb.from("demandas").select("bairro").not("bairro", "is", null).order("created_at", { ascending: false }).limit(400);
+  const cont = new Map<string, number>();
+  (data ?? []).forEach((d: any) => { const b = String(d.bairro || "").trim(); if (b) cont.set(b, (cont.get(b) || 0) + 1); });
+  const bairros = [...cont.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([b]) => b);
+  const texto = [
+    `Gabinete ${c.gabinete}.`,
+    `Equipe: ${c.pessoas.map((p) => p.nome).slice(0, 25).join(", ")}.`,
+    c.areas.length ? `Áreas: ${c.areas.map((a) => a.nome).join(", ")}.` : "",
+    bairros.length ? `Bairros: ${bairros.join(", ")}.` : "",
+    "Demanda, munícipe, protocolo, ofício, requerimento, indicação.",
+  ].filter(Boolean).join(" ").slice(0, 850);
+  vocabularios.set(c.tenantId, { texto, ate: Date.now() + 10 * 60_000 });
+  return texto;
+}
+
+async function transcrever(c: Contexto, audio: string, tipo: string) {
+  const chave = Deno.env.get("GROQ_API_KEY");
+  if (!chave) throw new Erro(503, "Transcrição pelo servidor não configurada.", "sem_chave");
+  const bytes = Uint8Array.from(atob(String(audio || "")), (ch) => ch.charCodeAt(0));
+  if (bytes.length < 1500) return { texto: "" };
+  if (bytes.length > 8_000_000) throw new Erro(413, "Áudio grande demais.");
+  const ext = /mp4|m4a|aac/.test(tipo) ? "m4a" : /ogg/.test(tipo) ? "ogg" : /wav/.test(tipo) ? "wav" : "webm";
+  const dica = await vocabulario(c).catch(() => "");
+  let ultimo = "";
+  for (const modelo of (Deno.env.get("JORGINHO_MODELOS_TRANSCRICAO") || "whisper-large-v3-turbo,whisper-large-v3").split(",").map((x) => x.trim()).filter(Boolean)) {
+    const fd = new FormData();
+    fd.append("file", new Blob([bytes], { type: tipo || "audio/webm" }), `fala.${ext}`);
+    fd.append("model", modelo);
+    fd.append("language", "pt");
+    fd.append("temperature", "0");
+    fd.append("response_format", "json");
+    if (dica) fd.append("prompt", dica);
+    const r = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
+      method: "POST", headers: { Authorization: `Bearer ${chave}` }, body: fd, signal: AbortSignal.timeout(12_000),
+    }).catch((e) => { ultimo = `rede: ${e?.message}`; return null; });
+    if (r?.ok) {
+      const d = await r.json().catch(() => ({}));
+      const texto = String(d.text || "").trim();
+      // Whisper às vezes "inventa" a cola quando não ouve nada: descarta
+      if (dica && texto.length > 30 && dica.includes(texto)) return { texto: "", modelo };
+      return { texto, modelo };
+    }
+    if (r) { ultimo = `${r.status} ${modelo}: ${(await r.text().catch(() => "")).slice(0, 200)}`; console.error("jorginho transcrever:", ultimo); if (r.status === 401 || r.status === 403) break; }
+  }
+  throw new Erro(502, "Não consegui transcrever agora.", "transcricao");
+}
+
 // ── Servidor ─────────────────────────────────────────────────────
 
 Deno.serve(async (req: Request) => {
@@ -1061,7 +1215,11 @@ Deno.serve(async (req: Request) => {
 
     if (body.acao === "status") {
       const { data } = await c.sb.from("jorginho_uso").select("perguntas").eq("usuario_id", c.uid).eq("dia", c.hoje).maybeSingle();
-      return json({ ia: temChaveIA(), usadasHoje: (data as any)?.perguntas ?? 0, limiteDia: LIMITE_DIA, modelo: MODELOS[0] });
+      return json({ ia: temChaveIA(), transcricao: !!Deno.env.get("GROQ_API_KEY"), usadasHoje: (data as any)?.perguntas ?? 0, limiteDia: LIMITE_DIA, modelo: MODELOS[0] });
+    }
+
+    if (body.acao === "transcrever") {
+      return json(await transcrever(c, body.audio, String(body.tipo || "")));
     }
 
     if (body.acao === "piada") {
