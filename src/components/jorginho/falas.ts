@@ -25,7 +25,7 @@ export const DICAS: Record<string, Dica[]> = {
   "/inicio": [
     { texto: "Quer um resumo do seu dia? Eu junto agenda, tarefas e o que está vencendo.", pergunta: "Me dá um resumo do meu dia: agenda, tarefas e o que vence hoje", acao: "Resumir meu dia" },
     { texto: "Posso te dizer o que precisa de atenção hoje: atrasadas, sem responsável e prazos chegando.", pergunta: "O que precisa da minha atenção hoje?", acao: "O que é urgente?" },
-    { texto: "Dá para fixar um widget só seu aqui no Início — me diz o que quer acompanhar. 🛠️", acao: "Abrir a Oficina" },
+    { texto: "Quer saber como foi a semana do gabinete? Eu comparo com a anterior.", pergunta: "Como foi esta semana comparada com a anterior?", acao: "Ver a semana" },
   ],
   "/demandas": [
     { texto: "Quer cadastrar uma demanda conversando? Você conta, eu preencho o formulário.", pergunta: "Quero cadastrar uma demanda", acao: "Cadastrar comigo" },

@@ -1,23 +1,19 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { BellOff, Check, Copy, EyeOff, Laugh, Loader2, MessageCircle, MoreVertical, Move, Phone, Send, Sparkles, SquarePen, Volume2, Wand2, X } from "lucide-react";
+import { BellOff, Check, Copy, EyeOff, Laugh, Loader2, MessageCircle, MoreVertical, Move, Phone, Send, Sparkles, SquarePen, Volume2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Switch } from "@/components/ui/switch";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { pedirPiada, pedirWidget, useStatusJorginho, ErroJorginho } from "@/hooks/useJorginho";
+import { pedirPiada, useStatusJorginho } from "@/hooks/useJorginho";
 import { JorginhoAvatar, type Expressao } from "./JorginhoAvatar";
 import { TextoJorginho } from "./TextoJorginho";
 import { cumprimento, dicaDaTela, comemorar } from "./falas";
 import { descreverAcao, linkWhatsApp } from "./acoes";
-import { ConteudoWidget } from "./widgets/WidgetJorginho";
-import type { ReceitaWidget } from "./widgets/receita";
 import { FAIXA, SeloJotinha, SUPERFICIE } from "./ui";
 import { Chamada, PilulaLigacao } from "./Chamada";
 import { podeOuvir } from "./voz";
@@ -37,8 +33,7 @@ const NovaDemandaDialog = lazy(() => import("@/components/forms/NovaDemandaDialo
  *    (sem gracinhas) e pode ser escondido.
  *  - Conversa: responde com dados reais do gabinete e propõe ações, que a
  *    pessoa confirma num botão.
- *  - Oficina: a pessoa descreve um widget e ele monta para fixar no Início.
- * Eventos: "jorginho:abrir" {protocolo?, aba?, pergunta?, widget?} abre o painel;
+ * Eventos: "jorginho:abrir" {protocolo?, pergunta?} abre o painel;
  * "jorginho:reagir" {tipo: "tarefa"|"demanda"|"cartao"} comemora;
  * "jorgeus:abrir-ajuda" (menu da conta) também abre.
  */
@@ -113,7 +108,7 @@ function sugestoes(caminho: string, protocolo?: string) {
   return ["Quero cadastrar uma demanda", "Resume meu dia", "O que precisa de atenção hoje?", "Como foi este mês?"];
 }
 
-interface Balao { texto: string; id: number; paraConversa?: boolean; acao?: { rotulo: string; pergunta?: string; oficina?: boolean } }
+interface Balao { texto: string; id: number; paraConversa?: boolean; acao?: { rotulo: string; pergunta?: string } }
 
 export function Jotinha() {
   const { user, profile } = useAuth();
@@ -123,10 +118,8 @@ export function Jotinha() {
   const celular = useIsMobile();
   const [prefs, salvarPrefs] = usePrefs(uid);
   const [aberto, setAberto] = useState(false);
-  const [aba, setAba] = useState<"conversa" | "oficina">("conversa");
   const [contexto, setContexto] = useState<{ protocolo?: string }>({});
   const [perguntaInicial, setPerguntaInicial] = useState<string | null>(null);
-  const [widgetEditando, setWidgetEditando] = useState<any | null>(null);
   const [balao, setBalao] = useState<Balao | null>(null);
   const [injetar, setInjetar] = useState<{ id: string; texto: string } | null>(null);
   const [naoLida, setNaoLida] = useState<string | null>(null);
@@ -167,7 +160,7 @@ export function Jotinha() {
   }, [irPara, celular]);
   useEffect(() => { definirContextoConversa({ tela: local.pathname }); }, [local.pathname]);
   // Ligação na conversa: o painel mostra a tela de telefone (e volta a abrir ao sair do minimizado)
-  useEffect(() => { if (lig.ativo && lig.modo === "conversa" && !lig.minimizada) { setAba("conversa"); setAberto(true); } }, [lig.ativo, lig.modo, lig.minimizada]);
+  useEffect(() => { if (lig.ativo && lig.modo === "conversa" && !lig.minimizada) setAberto(true); }, [lig.ativo, lig.modo, lig.minimizada]);
   /** Fechar o painel durante a ligação = minimizar (ela continua numa pílula no canto) */
   const mudarAberto = (v: boolean) => { if (!v && lig.ativo && lig.modo === "conversa") minimizarLigacao(); setAberto(v); };
 
@@ -272,7 +265,7 @@ export function Jotinha() {
     const t = window.setTimeout(() => {
       if (abertoRef.current || estadoLigacao().ativo) return;
       salvarPrefs((p) => ({ dicas: { ...p.dicas, [rota]: hoje() } }));
-      falar(dica.texto, { expr: "ideia", duracao: 14_000, acao: dica.acao ? { rotulo: dica.acao, pergunta: dica.pergunta, oficina: !dica.pergunta } : undefined });
+      falar(dica.texto, { expr: "ideia", duracao: 14_000, acao: dica.acao && dica.pergunta ? { rotulo: dica.acao, pergunta: dica.pergunta } : undefined });
     }, 3500);
     return () => window.clearTimeout(t);
   }, [local.pathname, user]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -280,12 +273,10 @@ export function Jotinha() {
   // Noite: cochila (só a expressão)
   const horaDeDormir = (() => { const h = new Date().getHours(); return h >= 23 || h < 5; })();
 
-  const abrirPainel = useCallback((opcoes: { protocolo?: string; aba?: "conversa" | "oficina"; pergunta?: string | null; widget?: any } = {}) => {
+  const abrirPainel = useCallback((opcoes: { protocolo?: string; pergunta?: string | null } = {}) => {
     setContexto(opcoes.protocolo ? { protocolo: opcoes.protocolo } : {});
     definirContextoConversa({ protocolo: opcoes.protocolo });
-    setAba(opcoes.aba === "oficina" ? "oficina" : "conversa");
     setPerguntaInicial(opcoes.pergunta || null);
-    setWidgetEditando(opcoes.widget || null);
     // A piadinha que ele contou sozinho entra na conversa
     if (naoLida) { setInjetar({ id: novoId(), texto: naoLida }); setNaoLida(null); }
     setBalao(null);
@@ -407,7 +398,7 @@ export function Jotinha() {
               <SeloJotinha className="mb-1" />
               <button type="button" className="text-left leading-snug" onClick={() => abrirPainel()}>{balao.texto}</button>
               {balao.acao ? (
-                <button type="button" onClick={() => { const a = balao.acao!; setBalao(null); abrirPainel(a.oficina ? { aba: "oficina" } : { pergunta: a.pergunta }); }}
+                <button type="button" onClick={() => { const a = balao.acao!; setBalao(null); abrirPainel({ pergunta: a.pergunta }); }}
                   className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-primary px-2.5 py-0.5 text-[11px] font-semibold text-primary-foreground hover:brightness-110">
                   <Sparkles className="h-3 w-3" /> {balao.acao.rotulo}
                 </button>
@@ -428,14 +419,9 @@ export function Jotinha() {
 
       <Sheet open={aberto} onOpenChange={mudarAberto}>
         <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-md" data-sheet>
-          <CabecalhoPainel aba={aba} setAba={setAba} prefs={prefs} salvarPrefs={salvarPrefs} onFechar={() => mudarAberto(false)}
-            onPiada={() => contarPiada(true)} />
-          {aba === "conversa" ? (
-            <Conversa uid={uid} nome={profile?.nome} contexto={contexto} perguntaInicial={perguntaInicial} onPerguntaUsada={() => setPerguntaInicial(null)}
-              injetar={injetar} onNavegar={() => celular && mudarAberto(false)} onAbrirOficina={() => setAba("oficina")} onMinimizar={() => mudarAberto(false)} />
-          ) : (
-            <Oficina editando={widgetEditando} onSalvo={() => { setWidgetEditando(null); setAberto(false); }} />
-          )}
+          <CabecalhoPainel prefs={prefs} salvarPrefs={salvarPrefs} onFechar={() => mudarAberto(false)} onPiada={() => contarPiada(true)} />
+          <Conversa uid={uid} nome={profile?.nome} contexto={contexto} perguntaInicial={perguntaInicial} onPerguntaUsada={() => setPerguntaInicial(null)}
+            injetar={injetar} onNavegar={() => celular && mudarAberto(false)} onMinimizar={() => mudarAberto(false)} />
         </SheetContent>
       </Sheet>
 
@@ -458,16 +444,15 @@ export function Jotinha() {
   );
 }
 
-function CabecalhoPainel({ aba, setAba, prefs, salvarPrefs, onFechar, onPiada }: {
-  aba: "conversa" | "oficina"; setAba: (a: "conversa" | "oficina") => void;
+function CabecalhoPainel({ prefs, salvarPrefs, onFechar, onPiada }: {
   prefs: Prefs; salvarPrefs: (p: Partial<Prefs>) => void; onFechar: () => void; onPiada: () => void;
 }) {
   const status = useStatusJorginho();
   const { mensagens, pensando } = useConversa();
   const lig = useAssistente();
-  const podeLimpar = aba === "conversa" && mensagens.length > 0 && !(lig.ativo && lig.modo === "conversa");
+  const podeLimpar = mensagens.length > 0 && !(lig.ativo && lig.modo === "conversa");
   return (
-    <div className={cn("border-b border-primary/10 px-4 pb-2 pt-3", FAIXA)}>
+    <div className={cn("border-b border-primary/10 px-4 py-3", FAIXA)}>
       <div className="flex items-center gap-3">
         <JorginhoAvatar className="h-12 w-10 shrink-0 sm:h-16 sm:w-14" expressao="acenando" />
         <div className="min-w-0 flex-1">
@@ -488,10 +473,10 @@ function CabecalhoPainel({ aba, setAba, prefs, salvarPrefs, onFechar, onPiada }:
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Opções do Jotinha"><MoreVertical className="h-4 w-4" /></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-60">
-            <DropdownMenuItem onSelect={() => { setAba("conversa"); limparConversa(); }} disabled={!mensagens.length || pensando}>
+            <DropdownMenuItem onSelect={() => limparConversa()} disabled={!mensagens.length || pensando}>
               <SquarePen className="mr-2 h-4 w-4" /> Nova conversa
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => { setAba("conversa"); onPiada(); }}>
+            <DropdownMenuItem onSelect={() => onPiada()}>
               <Laugh className="mr-2 h-4 w-4" /> Conta uma piada agora
             </DropdownMenuItem>
             <DropdownMenuSeparator />
@@ -514,25 +499,17 @@ function CabecalhoPainel({ aba, setAba, prefs, salvarPrefs, onFechar, onPiada }:
         </DropdownMenu>
         <span className="w-6" aria-hidden />{/* espaço para o X da própria gaveta */}
       </div>
-      <div className="mt-3 grid grid-cols-2 rounded-lg bg-muted/60 p-0.5" role="tablist">
-        {([["conversa", "Conversa", MessageCircle], ["oficina", "Oficina", Wand2]] as const).map(([v, r, Ic]) => (
-          <button key={v} type="button" role="tab" aria-selected={aba === v} onClick={() => setAba(v)}
-            className={cn("flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs", aba === v ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground")}>
-            <Ic className="h-3.5 w-3.5" /> {r}
-          </button>
-        ))}
-      </div>
     </div>
   );
 }
 
 // ── Conversa ─────────────────────────────────────────────────────
 
-function Conversa({ uid, nome, contexto, perguntaInicial, onPerguntaUsada, injetar, onNavegar, onAbrirOficina, onMinimizar }: {
+function Conversa({ uid, nome, contexto, perguntaInicial, onPerguntaUsada, injetar, onNavegar, onMinimizar }: {
   uid: string; nome?: string | null; contexto: { protocolo?: string }; perguntaInicial: string | null; onPerguntaUsada: () => void;
   /** Piadinha que ele contou por conta própria: entra como mensagem dele */
   injetar: { id: string; texto: string } | null;
-  onNavegar: () => void; onAbrirOficina: () => void;
+  onNavegar: () => void;
   /** Minimiza a ligação (o painel fecha e ela segue numa pílula no canto) */
   onMinimizar: () => void;
 }) {
@@ -586,7 +563,6 @@ function Conversa({ uid, nome, contexto, perguntaInicial, onPerguntaUsada, injet
               {sugestoes(local.pathname, contexto.protocolo).map((s) => (
                 <button key={s} type="button" onClick={() => enviar(s)} className="rounded-full border bg-card px-3 py-1 text-xs text-muted-foreground hover:border-primary/50 hover:text-foreground">{s}</button>
               ))}
-              <button type="button" onClick={onAbrirOficina} className="inline-flex items-center gap-1 rounded-full border border-dashed px-3 py-1 text-xs text-primary hover:border-primary"><Wand2 className="h-3 w-3" /> Criar um widget</button>
             </div>
           </div>
         )}
@@ -677,109 +653,5 @@ function CartaoWhatsApp({ acao }: { acao: Extract<NonNullable<Mensagem["acoes"]>
         </Button>
       </div>
     </div>
-  );
-}
-
-// ── Oficina ──────────────────────────────────────────────────────
-
-const EXEMPLOS = [
-  "Minhas demandas atrasadas",
-  "Demandas de saúde por bairro neste mês",
-  "Quantas concluímos nesta semana, com meta de 20",
-  "Entradas por semana nos últimos 3 meses",
-  "Demandas que vencem nos próximos 7 dias",
-];
-
-function Oficina({ editando, onSalvo }: { editando: any | null; onSalvo: () => void }) {
-  const qc = useQueryClient();
-  const [pedido, setPedido] = useState("");
-  const [receita, setReceita] = useState<ReceitaWidget | null>(editando?.spec ?? null);
-  const [compartilhar, setCompartilhar] = useState<boolean>(!!editando?.compartilhado);
-  const [gerando, setGerando] = useState(false);
-  const [salvando, setSalvando] = useState(false);
-  const [erro, setErro] = useState<string | null>(null);
-
-  const gerar = async (texto: string) => {
-    const t = texto.trim();
-    if (!t || gerando) return;
-    setGerando(true); setErro(null);
-    try {
-      const r = await pedirWidget(t, receita);
-      setReceita(r.receita);
-      setPedido("");
-      if (r.uso) qc.setQueryData(["jorginho-status"], (s: any) => (s ? { ...s, usadasHoje: r.uso!.hoje } : s));
-    } catch (e: any) {
-      setErro(e instanceof ErroJorginho && e.codigo === "sem_chave" ? "Ainda estou sendo ligado! Assim que a chave da IA for configurada, eu monto widgets." : e?.message || "Não consegui montar agora.");
-    } finally { setGerando(false); }
-  };
-
-  const salvar = async () => {
-    if (!receita) return;
-    setSalvando(true);
-    try {
-      if (editando?.id) {
-        const { error } = await (supabase.from("jorginho_widgets") as any).update({ titulo: receita.titulo, spec: receita, compartilhado: compartilhar, updated_at: new Date().toISOString() }).eq("id", editando.id);
-        if (error) throw error;
-      } else {
-        const { error } = await (supabase.from("jorginho_widgets") as any).insert({ titulo: receita.titulo, spec: receita, compartilhado: compartilhar, pedido: null });
-        if (error) throw error;
-      }
-      qc.invalidateQueries({ queryKey: ["jorginho-widgets"] });
-      toast.success(editando ? "Widget atualizado" : "Widget fixado no Início 🎉");
-      onSalvo();
-    } catch (e: any) {
-      toast.error("Não foi possível salvar: " + (e?.message || "erro"));
-    } finally { setSalvando(false); }
-  };
-
-  return (
-    <>
-      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
-        {!receita ? (
-          <div className="space-y-3">
-            <div className="rounded-2xl rounded-tl-sm bg-muted/60 px-3.5 py-2.5 text-sm">
-              Na Oficina você me diz o que quer acompanhar e eu monto um <strong>widget</strong> para o seu Início, com os números de verdade do gabinete. 🛠️
-            </div>
-            <p className="text-xs font-medium text-muted-foreground">Ideias para começar</p>
-            <div className="flex flex-wrap gap-1.5">
-              {EXEMPLOS.map((e) => <button key={e} type="button" onClick={() => gerar(e)} disabled={gerando} className="rounded-full border bg-card px-3 py-1 text-xs text-muted-foreground hover:border-primary/50 hover:text-foreground disabled:opacity-50">{e}</button>)}
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <p className="text-xs font-medium text-muted-foreground">Prévia, com os números de agora</p>
-            <div className="rounded-xl border bg-card p-4 shadow-sm">
-              <div className="mb-2 flex items-center gap-2">
-                <JorginhoAvatar className="h-9 w-8" expressao="ideia" parado />
-                <p className="titulo-compacto text-sm font-semibold">{receita.titulo}</p>
-              </div>
-              <ConteudoWidget receita={receita} />
-            </div>
-            {receita.explicacao && <p className="text-xs text-muted-foreground">💬 {receita.explicacao}</p>}
-            <label className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-sm">
-              <span>Compartilhar com a equipe<span className="block text-[11px] text-muted-foreground">Aparece no Início de todos do gabinete.</span></span>
-              <Switch checked={compartilhar} onCheckedChange={setCompartilhar} />
-            </label>
-            <div className="flex justify-between gap-2">
-              <Button variant="ghost" size="sm" onClick={() => { setReceita(null); setErro(null); }}>Começar de novo</Button>
-              <Button size="sm" onClick={salvar} disabled={salvando}>{salvando ? "Salvando…" : editando ? "Salvar alterações" : "Fixar no Início"}</Button>
-            </div>
-          </div>
-        )}
-        {gerando && <div className="flex items-center gap-2 text-xs text-muted-foreground"><JorginhoAvatar className="h-9 w-8" expressao="ocupado" /> montando o widget…</div>}
-        {erro && <p className="rounded-lg border border-amber-300/60 bg-amber-50 px-3 py-2 text-xs dark:bg-amber-950/30">{erro}</p>}
-      </div>
-      <form className="border-t bg-card p-3" onSubmit={(e) => { e.preventDefault(); gerar(pedido); }}>
-        <div className="flex items-end gap-2">
-          <Textarea value={pedido} onChange={(e) => setPedido(e.target.value)} rows={2}
-            placeholder={receita ? "Quer ajustar? Ex.: \"só da área de saúde\", \"em barras por bairro\"" : "O que você quer ver no Início?"}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); gerar(pedido); } }}
-            className="max-h-32 min-h-[56px] resize-none text-sm" aria-label="Pedido do widget" />
-          <Button type="submit" size="icon" className="h-10 w-10 shrink-0" disabled={!pedido.trim() || gerando} aria-label="Montar">
-            {gerando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
-          </Button>
-        </div>
-      </form>
-    </>
   );
 }

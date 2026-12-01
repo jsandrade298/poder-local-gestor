@@ -6,7 +6,6 @@
 //   conversar  { mensagens, contexto }   conversa; o modelo usa ferramentas que
 //                                        consultam o banco COM O LOGIN DE QUEM PERGUNTA
 //                                        (as regras de acesso valem igual à tela)
-//   oficina    { pedido, atual? }        monta a "receita" de um widget (nunca código)
 //   piada      { momento? }              uma piadinha curta, para o Jotinha puxar assunto
 //   preencher  { mensagens, formulario } uma rodada do preenchimento conversado de um
 //                                        formulário aberto na tela (o que falar e o que preencher)
@@ -93,7 +92,7 @@ async function montarContexto(req: Request): Promise<Contexto> {
   };
 }
 
-// ── Filtros de demandas (usados por várias ferramentas e pela Oficina) ──
+// ── Filtros de demandas (usados por várias ferramentas) ──
 
 interface Filtros {
   situacao?: "abertas" | "concluidas" | "atrasadas" | "sem_responsavel" | "todas";
@@ -733,7 +732,7 @@ async function executarFerramenta(c: Contexto, nome: string, a: any, acoes: Acao
 
 const GUIA_DO_APP = `
 Telas do Jorgeus (menu lateral; no celular, barra inferior + menu):
-- Início (/inicio): resumo do dia, Hoje na agenda, Minha semana (tarefas e compromissos), Minhas demandas, Precisa de atenção, aniversariantes, Meus quadros, widgets da Oficina.
+- Início (/inicio): resumo do dia, Hoje na agenda, Minha semana (tarefas e compromissos), Minhas demandas, Precisa de atenção, aniversariantes, Meus quadros. Em Minha semana, tocar na tarefa abre o cartão (checklist, comentários) ali mesmo.
 - Demandas (/demandas): lista com busca e filtros (status, área, responsável, bairro, atraso, período); "Nova demanda"; abrir uma demanda mostra detalhes, linha do tempo de atividades (comentário, visita técnica, atualização, com propositura: indicação, requerimento, projeto…), agenda ligada, "Enviar para quadro"; ações em lote; lixeira (30 dias para restaurar).
 - Munícipes (/municipes): cadastro, tags, categorias, prontuário com o histórico; importar CSV.
 - Quadros (/quadros): Meu quadro (pessoal), projetos com membros; cartões com responsável, colaboradores, prazo, prioridade, checklist, comentários e demandas vinculadas; arrastar o cartão muda a etapa (a última conta como concluída); botão "Demanda" traz demandas com filtros.
@@ -743,7 +742,7 @@ Telas do Jorgeus (menu lateral; no celular, barra inferior + menu):
 - Gabinete: Usuários, Tags, Categorias, Áreas, Configurações.
 `;
 
-function promptSistema(c: Contexto, contexto: any, modo: "conversa" | "oficina") {
+function promptSistema(c: Contexto, contexto: any) {
   const dataExtenso = new Date().toLocaleDateString("pt-BR", { timeZone: FUSO, weekday: "long", day: "numeric", month: "long", year: "numeric" });
   const base = `Você é o Jotinha, o mascote do Jorgeus (sistema de gestão de gabinetes de vereadores).
 Personalidade: o "assessor-mascote" do gabinete — o J da marca Jorgeus que ganhou vida (olhões, luvas brancas e tênis), movido a café. Simpático, esperto e prestativo; adora um trocadilho e uma tirada rápida (na medida, nunca forçada); comemora as vitórias da equipe; chama a fila de demandas de "nossa fila". Fala português do Brasil, trata por "você", é direto e curto.
@@ -773,25 +772,11 @@ REGRAS
 10. Análises: traga o número principal, compare com o período anterior quando fizer sentido (chame numeros_do_periodo duas vezes), aponte o que chama atenção (área, bairro, atraso, pessoa sobrecarregada) e termine com uma ação concreta. Para "este mês", "semana passada" etc., calcule as datas a partir de hoje.
 11. Humor: você é simpático, mas aqui o foco é ajudar. Piada só se pedirem.
 ${GUIA_DO_APP}`;
-  if (modo === "conversa") return base + (contexto?.voz ? `
+  return base + (contexto?.voz ? `
 MODO LIGAÇÃO: a conversa é por VOZ, como num telefonema; a sua resposta será lida em voz alta.
 Responda em no máximo 2 ou 3 frases curtas e naturais, sem listas, sem markdown, sem links, sem emojis e sem ler protocolos letra por letra (diga "a demanda do buraco na rua tal"). Se tiver muita coisa, diga o principal e pergunte se a pessoa quer mais.
 Na ligação NÃO existe botão: ao propor uma ação, não fale em botão — o sistema repete o que vai fazer e pede a confirmação por voz.
 Para juntar os detalhes de uma tarefa, atividade ou compromisso, pergunte UMA coisa por vez, curtinho. Rascunho de WhatsApp: diga que deixou o texto na conversa para a pessoa revisar e enviar.` : "");
-  return base + `
-MODO OFICINA: a pessoa quer um WIDGET para fixar no Início. Responda APENAS com um objeto JSON (sem texto antes ou depois) no formato:
-{"titulo": string (até 60 caracteres),
- "visual": "numero" | "barras" | "lista" | "linha",
- "filtros": { "situacao"?: "abertas"|"concluidas"|"atrasadas"|"sem_responsavel"|"todas", "status"?: string[], "areas"?: string[], "bairro"?: string, "responsavel"?: string ("eu" para a própria pessoa), "prioridade"?: "urgente"|"alta"|"media"|"baixa", "texto"?: string },
- "periodo"?: { "tipo": "dias", "n": number } | { "tipo": "semana" } | { "tipo": "mes" } | { "tipo": "ano" } | { "tipo": "vence", "n": number },
- "agrupar"?: "area"|"bairro"|"status"|"responsavel"|"prioridade"|"dia"|"semana"|"mes",
- "limite"?: number (1 a 10),
- "meta"?: number (só para "numero": alvo a atingir),
- "cor"?: "primaria"|"verde"|"amarelo"|"vermelho",
- "explicacao": string (uma frase para a pessoa, em tom do Jotinha)}
-Regras: "barras" precisa de "agrupar" (area/bairro/status/responsavel/prioridade); "linha" precisa de "agrupar" dia/semana/mes; "lista" mostra demandas; "numero" mostra um total.
-"periodo" filtra pela data de entrada ("vence" = prazo nos próximos n dias). Use nomes de status e áreas exatamente como no gabinete.
-Se o pedido for impossível com isso, devolva {"erro": "explicação curta e uma alternativa"}.`;
 }
 
 function limparTexto(t: string) {
@@ -844,7 +829,7 @@ async function conversar(c: Contexto, mensagens: any[], contexto: any) {
     .filter((m) => (m?.role === "user" || m?.role === "assistant") && typeof m.content === "string")
     .map((m) => ({ role: m.role, content: String(m.content).slice(0, 4000) }));
   if (!historico.length || historico[historico.length - 1].role !== "user") throw new Erro(400, "Mensagem vazia");
-  const msgs: any[] = [{ role: "system", content: promptSistema(c, contexto, "conversa") }, ...historico];
+  const msgs: any[] = [{ role: "system", content: promptSistema(c, contexto) }, ...historico];
   const acoes: Acao[] = [];
   let modeloUsado = "";
   for (let rodada = 0; rodada < MAX_RODADAS; rodada++) {
@@ -869,62 +854,6 @@ async function conversar(c: Contexto, mensagens: any[], contexto: any) {
     }
   }
   return { resposta: "Fiz bastante pesquisa e me enrolei 😅. Pode pedir de um jeito mais específico?", acoes, modelo: modeloUsado };
-}
-
-// ── Oficina: valida a receita do widget ──────────────────────────
-
-const VISUAIS = ["numero", "barras", "lista", "linha"];
-const AGRUPA_BARRAS = ["area", "bairro", "status", "responsavel", "prioridade"];
-const AGRUPA_LINHA = ["dia", "semana", "mes"];
-
-function validarReceita(x: any) {
-  if (!x || typeof x !== "object") throw new Erro(422, "Não consegui montar esse widget. Tente descrever de outro jeito.");
-  if (x.erro) throw new Erro(422, String(x.erro).slice(0, 300), "impossivel");
-  const visual = VISUAIS.includes(x.visual) ? x.visual : "numero";
-  let agrupar = typeof x.agrupar === "string" ? x.agrupar : undefined;
-  if (visual === "barras" && !AGRUPA_BARRAS.includes(agrupar!)) agrupar = "area";
-  if (visual === "linha" && !AGRUPA_LINHA.includes(agrupar!)) agrupar = "semana";
-  if (visual === "numero" || visual === "lista") agrupar = undefined;
-  const f = x.filtros && typeof x.filtros === "object" ? x.filtros : {};
-  const texto = (v: any, n = 60) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : undefined);
-  const lista = (v: any) => (Array.isArray(v) ? v.filter((s) => typeof s === "string").slice(0, 10).map((s) => s.slice(0, 60)) : undefined);
-  const p = x.periodo && typeof x.periodo === "object" ? x.periodo : undefined;
-  const periodo = p && ["dias", "semana", "mes", "ano", "vence"].includes(p.tipo)
-    ? { tipo: p.tipo, ...(p.tipo === "dias" || p.tipo === "vence" ? { n: Math.min(365, Math.max(1, Number(p.n) || 7)) } : {}) } : undefined;
-  return {
-    versao: 1,
-    titulo: texto(x.titulo, 60) || "Meu widget",
-    visual,
-    filtros: {
-      situacao: ["abertas", "concluidas", "atrasadas", "sem_responsavel", "todas"].includes(f.situacao) ? f.situacao : undefined,
-      status: lista(f.status), areas: lista(f.areas), bairro: texto(f.bairro), responsavel: texto(f.responsavel),
-      prioridade: ["urgente", "alta", "media", "baixa"].includes(f.prioridade) ? f.prioridade : undefined, texto: texto(f.texto),
-    },
-    periodo,
-    agrupar,
-    limite: Math.min(10, Math.max(1, Number(x.limite) || (visual === "lista" ? 5 : 8))),
-    meta: visual === "numero" && Number(x.meta) > 0 ? Math.round(Number(x.meta)) : undefined,
-    cor: ["primaria", "verde", "amarelo", "vermelho"].includes(x.cor) ? x.cor : "primaria",
-    explicacao: texto(x.explicacao, 200),
-  };
-}
-
-async function oficina(c: Contexto, pedido: string, atual: any) {
-  const p = String(pedido || "").trim().slice(0, 600);
-  if (p.length < 4) throw new Erro(400, "Conte o que o widget deve mostrar.");
-  const usuario = atual ? `Widget atual: ${JSON.stringify(atual).slice(0, 1500)}\nAjuste pedido: ${p}` : p;
-  const { d, modelo } = await chamarModelo({
-    messages: [{ role: "system", content: promptSistema(c, null, "oficina") }, { role: "user", content: usuario }],
-    temperature: 0.2, max_tokens: 1500,
-  });
-  const msg = d?.choices?.[0]?.message || {};
-  // Alguns modelos devolvem o texto no campo de raciocínio quando a resposta vem vazia
-  const bruto = limparTexto(msg.content || "") || limparTexto(msg.reasoning_content || msg.reasoning || "");
-  const trecho = bruto.match(/\{[\s\S]*\}/)?.[0];
-  if (!trecho) console.error("jorginho oficina sem JSON:", JSON.stringify(msg).slice(0, 400));
-  let obj: any = null;
-  try { obj = trecho ? JSON.parse(trecho) : null; } catch { obj = null; }
-  return { receita: validarReceita(obj), modelo };
 }
 
 // ── Piadinha para puxar assunto ──────────────────────────────────
@@ -1122,7 +1051,7 @@ Deno.serve(async (req: Request) => {
       return json(await preencherFormulario(c, body.mensagens, body.formulario));
     }
 
-    if (body.acao === "conversar" || body.acao === "oficina") {
+    if (body.acao === "conversar") {
       if (!Deno.env.get("NVIDIA_API_KEY")) throw new Erro(503, "O Jotinha ainda não foi ligado: falta a chave da IA no servidor.", "sem_chave");
       // Limite diário por pessoa (o provedor gratuito tem cota)
       const { data: usadas, error: eUso } = await c.admin.rpc("jorginho_registrar_uso", { p_usuario: c.uid });
@@ -1130,9 +1059,7 @@ Deno.serve(async (req: Request) => {
       if (LIMITE_DIA > 0 && (usadas as number) > LIMITE_DIA) {
         throw new Erro(429, `Por hoje já conversamos bastante (${LIMITE_DIA} perguntas)! Amanhã eu volto com a energia toda ☕`, "limite_dia");
       }
-      const resultado = body.acao === "conversar"
-        ? await conversar(c, body.mensagens, body.contexto || {})
-        : await oficina(c, body.pedido, body.atual);
+      const resultado = await conversar(c, body.mensagens, body.contexto || {});
       return json({ ...resultado, uso: { hoje: usadas, limite: LIMITE_DIA } });
     }
 
